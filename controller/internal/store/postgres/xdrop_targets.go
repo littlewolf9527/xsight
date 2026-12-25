@@ -2,8 +2,10 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/littlewolf9527/xsight/controller/internal/store"
 )
@@ -35,12 +37,38 @@ func (r *xdropTargetRepo) List(ctx context.Context, actionID int) ([]store.XDrop
 }
 
 func (r *xdropTargetRepo) Set(ctx context.Context, actionID int, connectorIDs []int) error {
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("xdrop_targets begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx)
+	_, _, err := r.Replace(ctx, actionID, connectorIDs)
+	return err
+}
 
+func (r *xdropTargetRepo) Replace(ctx context.Context, actionID int, connectorIDs []int) ([]int, bool, error) {
+	var previous []int
+	var exists bool
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		// Lock the action even when the target set is empty and has no rows to lock.
+		var id int
+		err := tx.QueryRow(ctx, `SELECT id FROM response_actions WHERE id=$1 FOR UPDATE`, actionID).Scan(&id)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		exists = err == nil
+		if exists {
+			rows, err := tx.Query(ctx, `SELECT connector_id FROM response_action_xdrop_targets WHERE action_id=$1 ORDER BY connector_id`, actionID)
+			if err != nil {
+				return err
+			}
+			previous, err = pgx.CollectRows(rows, pgx.RowTo[int])
+			if err != nil {
+				return err
+			}
+		}
+		// For a missing action, nonempty input still reaches the foreign key check.
+		return replaceXDropTargets(ctx, tx, actionID, connectorIDs)
+	})
+	return previous, exists, err
+}
+
+func replaceXDropTargets(ctx context.Context, tx pgx.Tx, actionID int, connectorIDs []int) error {
 	// Delete existing mappings
 	if _, err := tx.Exec(ctx,
 		`DELETE FROM response_action_xdrop_targets WHERE action_id = $1`, actionID); err != nil {
@@ -56,7 +84,7 @@ func (r *xdropTargetRepo) Set(ctx context.Context, actionID int, connectorIDs []
 		}
 	}
 
-	return tx.Commit(ctx)
+	return nil
 }
 
 func (r *xdropTargetRepo) CountByConnector(ctx context.Context, connectorID int) (int, error) {

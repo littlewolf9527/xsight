@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/littlewolf9527/xsight/controller/internal/api"
 	"github.com/littlewolf9527/xsight/controller/internal/store"
+	"github.com/littlewolf9527/xsight/controller/internal/store/storetest"
 )
 
 // ── failableResponseRepo ──────────────────────────────────────────────────────
@@ -63,6 +64,7 @@ func (r *failableResponseRepo) GetAction(ctx context.Context, id int) (*store.Re
 func (r *failableResponseRepo) CreateAction(ctx context.Context, a *store.ResponseAction) (int, error) {
 	r.createCallCount++
 	if r.failCreateOnCall > 0 && r.createCallCount == r.failCreateOnCall {
+		r.inner.nextID++
 		return 0, r.createErr
 	}
 	return r.inner.CreateAction(ctx, a)
@@ -80,6 +82,31 @@ func (r *failableResponseRepo) DeleteAction(ctx context.Context, id int) error {
 func (r *failableResponseRepo) SetPairedWith(ctx context.Context, actionID int, pairedID *int) error {
 	return r.inner.SetPairedWith(ctx, actionID, pairedID)
 }
+func (r *failableResponseRepo) CreateActionSet(ctx context.Context, parent, child *store.ResponseAction, ids []int) (int, error) {
+	var id int
+	err := r.inner.withActionSet(func(tx *MockStore) error {
+		staged := *r
+		staged.inner = tx.responses
+		var err error
+		id, err = storetest.CreateActionSet(ctx, &staged, tx.xdropTargets, parent, child, ids)
+		r.createCallCount = staged.createCallCount
+		return err
+	})
+	return id, err
+}
+func (r *failableResponseRepo) UpdateActionSet(ctx context.Context, parent, child *store.ResponseAction, ids []int) error {
+	return r.inner.withActionSet(func(tx *MockStore) error {
+		staged := *r
+		staged.inner = tx.responses
+		err := storetest.UpdateActionSet(ctx, &staged, tx.xdropTargets, parent, child, ids)
+		r.updateCallCount = staged.updateCallCount
+		return err
+	})
+}
+func (r *failableResponseRepo) DeleteActionSet(ctx context.Context, id int, pair *int) error {
+	return r.inner.DeleteActionSet(ctx, id, pair)
+}
+
 func (r *failableResponseRepo) CountActionsByWebhookConnector(ctx context.Context, id int) (int, error) {
 	return r.inner.CountActionsByWebhookConnector(ctx, id)
 }

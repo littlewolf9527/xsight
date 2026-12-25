@@ -86,6 +86,8 @@ func TestC1_DefaultDecoderMatrix(t *testing.T) {
 	}
 }
 func TestC2_WebNoFlows(t *testing.T) {
+	d3aRestoreShapeConfig(t)
+	SetXDropShapeConfig(80, 1000)
 	m := newV3Mock(t)
 	s := newV3Store(m.server.URL)
 	l, body := v3Execute(t, m, s, v3Attack(101, "udp", "198.51.100.7"), v3Action(11, v3WebPayload), nil)
@@ -140,7 +142,7 @@ func TestC3_AddressPairs(t *testing.T) {
 			s := newV3Store(m.server.URL)
 			var fa *FlowAnalysis
 			if tc.src != "" {
-				fa = &FlowAnalysis{TopSrcIPs: []string{tc.src}, TopSrcIPPct: 100, SamplePackets: 1000}
+				fa = &FlowAnalysis{TopSrcIPs: []string{tc.src}, TopSrcIPPct: 100, SamplePackets: 1000, EstimatedPackets: 1000}
 			}
 			l, body := v3Execute(t, m, s, v3Attack(101, "udp", tc.dst), v3Action(11, tc.payload), fa)
 			if tc.code == "" {

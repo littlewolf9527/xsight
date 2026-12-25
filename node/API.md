@@ -191,8 +191,11 @@ A single aggregated flow (5-tuple) from one tick, reported in `StatsReport.top_f
 | `dst_port` | uint32 | Destination port |
 | `protocol` | uint32 | IP protocol number (6=TCP, 17=UDP, 1=ICMP) |
 | `tcp_flags` | uint32 | Cumulative OR of all TCP flags in this flow |
-| `packets` | uint64 | Packet count |
-| `bytes_total` | uint64 | Byte count |
+| `packets` | uint64 | For controllers up to v1.4.1. XDP nodes: packets sampled; flow nodes: estimated packets |
+| `bytes_total` | uint64 | Bytes, in the same unit as `packets` |
+| `sampled_packets` | uint64 | Packets actually sampled. 0 = not reported (for example nodes up to v1.4.1); the controller then uses `packets` and `bytes_total` |
+| `estimated_packets` | uint64 | Estimated packets on every node: sampled packets × sampling rate |
+| `estimated_bytes` | uint64 | Estimated bytes, scaled the same way |
 
 ### PacketSample
 

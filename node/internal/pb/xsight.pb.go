@@ -361,17 +361,23 @@ func (x *StatsReport) GetTotalActiveSrcIps() uint32 {
 
 // FlowSample is a single aggregated flow (5-tuple) from one tick.
 type FlowSample struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SrcIp         []byte                 `protobuf:"bytes,1,opt,name=src_ip,json=srcIp,proto3" json:"src_ip,omitempty"` // 4 or 16 bytes
-	DstIp         []byte                 `protobuf:"bytes,2,opt,name=dst_ip,json=dstIp,proto3" json:"dst_ip,omitempty"`
-	SrcPort       uint32                 `protobuf:"varint,3,opt,name=src_port,json=srcPort,proto3" json:"src_port,omitempty"`
-	DstPort       uint32                 `protobuf:"varint,4,opt,name=dst_port,json=dstPort,proto3" json:"dst_port,omitempty"`
-	Protocol      uint32                 `protobuf:"varint,5,opt,name=protocol,proto3" json:"protocol,omitempty"`                 // 6=TCP, 17=UDP, 1=ICMP
-	TcpFlags      uint32                 `protobuf:"varint,6,opt,name=tcp_flags,json=tcpFlags,proto3" json:"tcp_flags,omitempty"` // cumulative OR of all TCP flags
-	Packets       uint64                 `protobuf:"varint,7,opt,name=packets,proto3" json:"packets,omitempty"`
-	BytesTotal    uint64                 `protobuf:"varint,8,opt,name=bytes_total,json=bytesTotal,proto3" json:"bytes_total,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	SrcIp    []byte                 `protobuf:"bytes,1,opt,name=src_ip,json=srcIp,proto3" json:"src_ip,omitempty"` // 4 or 16 bytes
+	DstIp    []byte                 `protobuf:"bytes,2,opt,name=dst_ip,json=dstIp,proto3" json:"dst_ip,omitempty"`
+	SrcPort  uint32                 `protobuf:"varint,3,opt,name=src_port,json=srcPort,proto3" json:"src_port,omitempty"`
+	DstPort  uint32                 `protobuf:"varint,4,opt,name=dst_port,json=dstPort,proto3" json:"dst_port,omitempty"`
+	Protocol uint32                 `protobuf:"varint,5,opt,name=protocol,proto3" json:"protocol,omitempty"`                 // 6=TCP, 17=UDP, 1=ICMP
+	TcpFlags uint32                 `protobuf:"varint,6,opt,name=tcp_flags,json=tcpFlags,proto3" json:"tcp_flags,omitempty"` // cumulative OR of all TCP flags
+	// For legacy controllers only. XDP nodes report raw sample counts here,
+	// while flow nodes report estimates scaled by the sampling rate.
+	Packets        uint64 `protobuf:"varint,7,opt,name=packets,proto3" json:"packets,omitempty"`
+	BytesTotal     uint64 `protobuf:"varint,8,opt,name=bytes_total,json=bytesTotal,proto3" json:"bytes_total,omitempty"`
+	SampledPackets uint64 `protobuf:"varint,9,opt,name=sampled_packets,json=sampledPackets,proto3" json:"sampled_packets,omitempty"` // Packets actually sampled. 0 = unreported by a legacy node.
+	// Both node types apply sampling rates to these estimates.
+	EstimatedPackets uint64 `protobuf:"varint,10,opt,name=estimated_packets,json=estimatedPackets,proto3" json:"estimated_packets,omitempty"`
+	EstimatedBytes   uint64 `protobuf:"varint,11,opt,name=estimated_bytes,json=estimatedBytes,proto3" json:"estimated_bytes,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *FlowSample) Reset() {
@@ -456,6 +462,27 @@ func (x *FlowSample) GetPackets() uint64 {
 func (x *FlowSample) GetBytesTotal() uint64 {
 	if x != nil {
 		return x.BytesTotal
+	}
+	return 0
+}
+
+func (x *FlowSample) GetSampledPackets() uint64 {
+	if x != nil {
+		return x.SampledPackets
+	}
+	return 0
+}
+
+func (x *FlowSample) GetEstimatedPackets() uint64 {
+	if x != nil {
+		return x.EstimatedPackets
+	}
+	return 0
+}
+
+func (x *FlowSample) GetEstimatedBytes() uint64 {
+	if x != nil {
+		return x.EstimatedBytes
 	}
 	return 0
 }
@@ -1887,7 +1914,7 @@ const file_xsight_proto_rawDesc = "" +
 	"srcIpStats\x12@\n" +
 	"\x10src_prefix_stats\x18\x1f \x03(\v2\x16.xsight.PrefixStatsMsgR\x0esrcPrefixStats\x123\n" +
 	"\x16src_ip_stats_truncated\x18  \x01(\bR\x13srcIpStatsTruncated\x12/\n" +
-	"\x14total_active_src_ips\x18! \x01(\rR\x11totalActiveSrcIps\"\xe4\x01\n" +
+	"\x14total_active_src_ips\x18! \x01(\rR\x11totalActiveSrcIps\"\xe3\x02\n" +
 	"\n" +
 	"FlowSample\x12\x15\n" +
 	"\x06src_ip\x18\x01 \x01(\fR\x05srcIp\x12\x15\n" +
@@ -1898,7 +1925,11 @@ const file_xsight_proto_rawDesc = "" +
 	"\ttcp_flags\x18\x06 \x01(\rR\btcpFlags\x12\x18\n" +
 	"\apackets\x18\a \x01(\x04R\apackets\x12\x1f\n" +
 	"\vbytes_total\x18\b \x01(\x04R\n" +
-	"bytesTotal\"\xbc\x03\n" +
+	"bytesTotal\x12'\n" +
+	"\x0fsampled_packets\x18\t \x01(\x04R\x0esampledPackets\x12+\n" +
+	"\x11estimated_packets\x18\n" +
+	" \x01(\x04R\x10estimatedPackets\x12'\n" +
+	"\x0festimated_bytes\x18\v \x01(\x04R\x0eestimatedBytes\"\xbc\x03\n" +
 	"\aIPStats\x12\x15\n" +
 	"\x06dst_ip\x18\x01 \x01(\fR\x05dstIp\x12\x1b\n" +
 	"\tpkt_count\x18\x02 \x01(\x04R\bpktCount\x12\x1d\n" +

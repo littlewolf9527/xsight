@@ -2,8 +2,6 @@ package ingestion
 
 import (
 	"context"
-	"net"
-	"testing"
 
 	"github.com/littlewolf9527/xsight/controller/internal/store"
 )
@@ -24,14 +22,3 @@ func (r dao3PushPrefixes) List(context.Context) ([]store.WatchPrefix, error) {
 	return append([]store.WatchPrefix(nil), r.s.rows...), nil
 }
 func (dao3PushThresholds) List(context.Context) ([]store.Threshold, error) { return nil, nil }
-func TestDao3_T5d_GRPC(t *testing.T) {
-	s := &dao3PushStore{rows: []store.WatchPrefix{{Prefix: "::/0", Enabled: true}, {Prefix: "2001:db8::/32", Enabled: true}, {Prefix: "0.0.0.0/0", Enabled: true}}}
-	p := NewGRPCHandler(GRPCHandlerConfig{Store: s})
-	cfg, err := p.buildWatchConfig(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cfg.Prefixes) != 1 || cfg.Prefixes[0].PrefixLen != 32 || !net.IP(cfg.Prefixes[0].Prefix).Equal(net.ParseIP("2001:db8::")) {
-		t.Fatalf("pushed prefixes=%v; want only 2001:db8::/32", cfg.Prefixes)
-	}
-}

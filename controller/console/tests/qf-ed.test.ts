@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
-import { mountQE, clickText, domClick, dialog, input, writes, calls } from './qe-harness'
+import { mountQE, clickText, domClick, body, dialog, input, writes, calls } from './qe-harness'
 import { deferred, response } from './helpers'
 import { notifications } from '../src/notifications'
 import { defaults } from '../src/views/responses/data'
@@ -274,4 +274,104 @@ it('G-ed validation warn in footer and zero writes', async () => {
   await domClick('保存')
   expect(dialog().querySelector('[role=alert]')?.textContent).toBe('请至少选择一个匹配字段')
   expect(writes()).toHaveLength(0)
+})
+it('G-ed failed connector lists say what saving does and never block it', async () => {
+  const { w } = await mountQE('/responses/3',
+    p => p.endsWith('-connectors') ? response(500, { error: 'database error' }) : undefined, true, 'qf')
+  await edit(w)
+  expect(dialog().textContent).toContain('已选目标 #1, #2 会原样保留')
+  await domClick('保存')
+  expect(body().target_node_ids).toEqual([1, 2])
+  await add(w)
+  expect(dialog().textContent).toContain('连接器加载失败，请刷新页面重试。')
+  await choose('动作类型', 'xDrop')
+  expect(dialog().textContent).toContain('会作用于全部已启用的 XDrop 连接器')
+  expect(dialog().textContent).not.toContain('留空 = 全部')
+  const sent = writes().length
+  await domClick('保存')
+  expect(writes().length).toBe(sent + 1)
+})
+it('G-ed fields set through the API are listed and sent back', async () => {
+  const { w } = await mountQE('/responses/3', (p, _init, result) => {
+    if (p !== '/api/responses/3') return
+    const data = structuredClone(result.body) as any
+    const row = data.actions.find((a: any) => a.id === 15)
+    row.xdrop_custom_payload = { ...row.xdrop_custom_payload, ttl: 64 }
+    return response(200, data)
+  }, true, 'qf')
+  await edit(w)
+  expect(dialog().textContent).toContain('保存时原样保留：ttl=64')
+  await domClick('保存')
+  expect(body().xdrop_custom_payload.ttl).toBe(64)
+  await edit(w); await domClick('不保留')
+  expect(dialog().textContent).not.toContain('原样保留')
+  await domClick('保存')
+  expect(body().xdrop_custom_payload).not.toHaveProperty('ttl')
+  await edit(w, 17)
+  expect(dialog().textContent).not.toContain('原样保留')
+})
+it.each(['pending', 'failed'])('G-ed editing again after a save shows the saved values while the reload is %s', async reload => {
+  const { w, intercept } = await mount()
+  await edit(w)
+  const old = w.findComponent(ActionEditor).props('form').priority
+  const gate = deferred<Response>()
+  let saved = false
+  intercept((p, init) => {
+    if (p === '/api/actions/15' && init?.method === 'PUT') saved = true
+    if (saved && p === '/api/responses/3') return reload === 'pending' ? gate.promise : response(500, { error: 'down' })
+  })
+  await input('优先级', '7')
+  await domClick('保存')
+  await edit(w)
+  expect(old).not.toBe(7)
+  expect(w.findComponent(ActionEditor).props('form').priority).toBe(7)
+  expect(w.findComponent(ActionEditor).props('form').id).toBe(15)
+  if (reload === 'failed') return
+  await domClick('取消')
+  gate.resolve(response(200, { response: { id: 3, name: 'R', description: '', enabled: true },
+    actions: [{ id: 15, response_id: 3, action_type: 'webhook', connector_id: 1, trigger_phase: 'on_detected',
+      run_mode: 'once', execution: 'automatic', priority: 5, enabled: true }] }))
+  await flushPromises()
+  await edit(w)
+  expect(w.findComponent(ActionEditor).props('form').priority).toBe(5)
+})
+it('G-ed Do not keep stays applied when the action is edited again before the reload', async () => {
+  const { w, intercept } = await mount()
+  const row = { id: 15, response_id: 3, action_type: 'xdrop', trigger_phase: 'on_detected', run_mode: 'once',
+    execution: 'automatic', xdrop_action: 'filter_l4', xdrop_fields: ['dst_ip'], priority: 1, enabled: true,
+    xdrop_custom_payload: { dst_ip: '{dst_ip}', ttl: 64, action: 'drop', comment: 'keep-me' } }
+  let saved = false
+  const detail = { response: { id: 3, name: 'R', description: '', enabled: true }, actions: [row] }
+  intercept((p, init) => {
+    if (p === '/api/actions/15' && init?.method === 'PUT') saved = true
+    if (p === '/api/responses/3') return saved ? new Promise<Response>(() => {}) : response(200, detail)
+  })
+  await clickText(w.find('.rs-basic'), '保存')
+  await edit(w)
+  expect(dialog().textContent).toContain('keep-me')
+  await domClick('不保留')
+  await domClick('保存')
+  await edit(w)
+  expect(dialog().textContent).not.toContain('keep-me')
+  expect(dialog().textContent).not.toContain('ttl')
+})
+it('G-ed a reload that arrives while the editor is opening does not bring the old values back', async () => {
+  const { w, intercept } = await mount()
+  await edit(w)
+  const reload = deferred<Response>(), conditions = deferred<Response>()
+  let saved = false
+  let snapshot: any
+  intercept((p, init, result) => {
+    if (p === '/api/actions/15' && init?.method === 'PUT') saved = true
+    if (saved && p === '/api/responses/3') { snapshot = result; return reload.promise }
+    if (saved && p === '/api/actions/15/preconditions' && !init?.method) return conditions.promise
+  })
+  await input('优先级', '7')
+  await domClick('保存')
+  await edit(w)
+  reload.resolve(response(snapshot.status, snapshot.body))
+  await flushPromises()
+  conditions.resolve(response(200, []))
+  await flushPromises()
+  expect(w.findComponent(ActionEditor).props('form').priority).toBe(7)
 })

@@ -65,14 +65,6 @@ func (s *dao14d1WatchStore) SendConfigPush(string, *pb.WatchConfig, uint64) erro
 
 func TestDao14d1_G8(t *testing.T) {
 	marker := errors.New("MARKER-thresholds")
-	t.Run("Build", func(t *testing.T) {
-		s := &dao14d1WatchStore{thresholdError: marker}
-		cfg, err := NewGRPCHandler(GRPCHandlerConfig{Store: s}).buildWatchConfig(context.Background())
-		if cfg != nil || !errors.Is(err, marker) || !strings.Contains(err.Error(), "load thresholds") {
-			t.Errorf("config=%+v error=%v; want nil config and wrapped threshold error", cfg, err)
-		}
-	})
-
 	t.Run("Handshake", func(t *testing.T) {
 		s := &dao14d1WatchStore{thresholdError: marker}
 		response, err := NewGRPCHandler(GRPCHandlerConfig{Store: s}).Handshake(context.Background(), &pb.NodeHandshake{NodeId: "n1", ApiKey: "k"})
@@ -86,27 +78,4 @@ func TestDao14d1_G8(t *testing.T) {
 			t.Errorf("after build failure: modes=%d versions=%d audits=%d pushes=%d; want all zero", s.modes, s.versions, s.audits, s.pushes)
 		}
 	})
-
-	for _, name := range []string{"HappyPath", "Ctl_SinglePPS"} {
-		t.Run(name, func(t *testing.T) {
-			s := &dao14d1WatchStore{rows: []store.Threshold{
-				{Enabled: true, Comparison: "over", Domain: "internal_ip", Unit: "pps", Value: 9000},
-				{Enabled: true, Comparison: "over", Domain: "internal_ip", Unit: "pps", Value: 5000},
-				{Enabled: true, Comparison: "over", Domain: "internal_ip", Unit: "bps", Value: 80000000},
-			}}
-			if name == "Ctl_SinglePPS" {
-				s.rows = s.rows[1:]
-			}
-			cfg, err := NewGRPCHandler(GRPCHandlerConfig{Store: s}).buildWatchConfig(context.Background())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if cfg == nil || cfg.HardThresholds == nil {
-				t.Fatal("missing watch configuration")
-			}
-			if cfg.HardThresholds.Pps != 5000 || cfg.HardThresholds.Bps != 80000000 {
-				t.Errorf("hard thresholds=%+v; want pps=5000 bps=80000000", cfg.HardThresholds)
-			}
-		})
-	}
 }

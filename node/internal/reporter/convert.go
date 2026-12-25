@@ -2,6 +2,7 @@
 package reporter
 
 import (
+	"math"
 	"time"
 
 	"github.com/littlewolf9527/xsight/node/internal/collector"
@@ -120,22 +121,33 @@ func reportToProto(
 	msg.TotalActiveSrcIps = uint32(r.TotalActiveSrcIPs)
 
 	// Top flows from flow table
+	flowRate := uint64(max(upstreamRate, 1)) * uint64(max(r.FlowSampleRate, 1))
 	for _, f := range r.TopFlows {
 		srcIP := flowKeyIP(f.Key.SrcIP)
 		dstIP := flowKeyIP(f.Key.DstIP)
 		msg.TopFlows = append(msg.TopFlows, &pb.FlowSample{
-			SrcIp:      srcIP,
-			DstIp:      dstIP,
-			SrcPort:    uint32(f.Key.SrcPort),
-			DstPort:    uint32(f.Key.DstPort),
-			Protocol:   uint32(f.Key.Protocol),
-			TcpFlags:   uint32(f.Stats.TCPFlags),
-			Packets:    f.Stats.Packets,
-			BytesTotal: f.Stats.Bytes,
+			SrcIp:            srcIP,
+			DstIp:            dstIP,
+			SrcPort:          uint32(f.Key.SrcPort),
+			DstPort:          uint32(f.Key.DstPort),
+			Protocol:         uint32(f.Key.Protocol),
+			TcpFlags:         uint32(f.Stats.TCPFlags),
+			Packets:          f.Stats.Packets,
+			BytesTotal:       f.Stats.Bytes,
+			SampledPackets:   f.Stats.Packets,
+			EstimatedPackets: estimateFlowCount(f.Stats.Packets, flowRate),
+			EstimatedBytes:   estimateFlowCount(f.Stats.Bytes, flowRate),
 		})
 	}
 
 	return msg
+}
+
+func estimateFlowCount(count, rate uint64) uint64 {
+	if count > math.MaxInt64/rate {
+		return math.MaxInt64
+	}
+	return count * rate
 }
 
 // flowKeyIP extracts a net.IP (4 or 16 bytes) from a [16]byte flow key address.

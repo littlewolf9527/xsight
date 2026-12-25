@@ -319,7 +319,7 @@ PUT 不能修改 `action_type`，否则返回 400 `cannot change action_type via
 
 > **自动配对动作：** 创建任何 xDrop `on_detected` 动作（所有 `xdrop_action`，含 `unblock`）或 BGP `on_detected` 动作时，系统会自动创建对应的 `on_expired` 子动作（`unblock` / withdraw）。子动作不可直接编辑，需通过父动作修改。在 `trigger_phase=on_expired` 下手动创建 `xdrop` 或 `bgp` 动作会被拒绝（HTTP 400）。
 
-> **xDrop 规则收窄与前 K 名多规则：** 占位符 `{dominant_dst_port}`、`{dominant_src_port}`、`{src_ip}` 表示「允许收窄」，不保证成为规则条件。只有攻击样本不少于 `action_engine.xdrop_min_sample_packets` 个包（缺省 1000）、且主导值占比不低于 `xdrop_narrow_pct`（缺省 80）时，该字段才保留；两个端口都达标时只保留源端口。没有单个端口达标时，一个动作可以展开成多条规则：取某个端口字段排名靠前的端口，取 2 个到 `action_engine.xdrop_topk_max` 个（缺省 8，范围 1–8；设 1 即关闭展开），直到累计覆盖样本的 `xdrop_topk_pct`（缺省 80），每个端口建一条 xDrop 规则。这些规则各有自己的 `external_rule_id`，在 `GET /api/active-actions/xdrop` 和 `mitigation-summary` 的 `xdrop_rules` 里各占一行，都属于同一攻击、同一动作。`drop` 规则若什么都没收窄、也没有剩余的字面匹配字段，会退成按攻击 pps 阈值的 `rate_limit`（仅当该阈值规则单位为 `pps`）。每个决定都以 `shape:` 提示记入日志，例如 `shape: topk dst_port=3 85%`、`shape: item 1/3 dst_port=53`、`shape: dropped src_ip=12%`、`shape: fallback rate_limit=50000`。
+> **xDrop 规则收窄与前 K 名多规则：** 占位符 `{dominant_dst_port}`、`{dominant_src_port}`、`{src_ip}` 表示「允许收窄」，不保证成为规则条件。只有实际抽到的攻击样本不少于 `action_engine.xdrop_min_sample_packets` 个包（缺省 100；没有 `sampled_packets` 的流按 `packets` 计）、且主导值占比不低于 `xdrop_narrow_pct`（缺省 80）时，该字段才保留；两个端口都达标时只保留源端口。没有单个端口达标时，一个动作可以展开成多条规则：取某个端口字段排名靠前的端口，取 2 个到 `action_engine.xdrop_topk_max` 个（缺省 8，范围 1–8；设 1 即关闭展开），直到累计覆盖样本的 `xdrop_topk_pct`（缺省 80），每个端口建一条 xDrop 规则。这些规则各有自己的 `external_rule_id`，在 `GET /api/active-actions/xdrop` 和 `mitigation-summary` 的 `xdrop_rules` 里各占一行，都属于同一攻击、同一动作。`drop` 规则若什么都没收窄、也没有剩余的字面匹配字段，会退成按攻击 pps 阈值的 `rate_limit`（仅当该阈值规则单位为 `pps`）。每个决定都以 `shape:` 提示记入日志，例如 `shape: topk dst_port=3 85%`、`shape: item 1/3 dst_port=53`、`shape: dropped src_ip=12%`、`shape: fallback rate_limit=50000`。
 
 ### xDrop 目标
 
@@ -674,6 +674,8 @@ BGP 测试成功返回 `{ok:true, output}`；任何 vtysh 失败均返回 502 `v
 
 **响应：** `{ "flows": [...], "total": N, "expired": bool, "window": "full"|"last_1h" }`
 
+每条流的 `packets`、`bytes` 是估算值（抽样值 × 采样率），`sampled_packets` 是实际抽到的包数。节点没有上报时（例如 v1.4.1 及更早的节点）`sampled_packets` 为 `null`；这类节点若是 XDP 节点，`packets`、`bytes` 未经换算。
+
 全局攻击（`0.0.0.0/0`）返回 `{flows:[], total:0, expired:false}`，不含 `window`。
 
 ### 动作日志 -- GET /api/attacks/:id/action-log
@@ -947,7 +949,7 @@ HTTP 201，返回：
 { "error": "问题描述" }
 ```
 
-以 HTTP 500 报出的数据库故障，多数正文是以 `database error` 结尾的固定文案（部分接口带简短前缀，如 `failed to check template responses: database error`）。少数操作用自己的固定文案：强制移除返回 `force remove failed`，动作更新回滚不完整时会在文案后追加没能回滚的步骤。这些情况下原始错误都只写进 controller 日志。按 URL 里的 ID 读取对象时遇到数据库故障，不少接口会报成 **404** `<对象> not found`，也不记日志，所以单凭 404 不能断定对象不存在。请求因输入问题被数据库拒绝时，多数接口改回固定文案：重复值返回 **409** `already exists`；引用的对象不存在返回 **400** `referenced object not found`（DELETE 时为 **409** `in use`）；违反约束或缺必填值返回 **400** `invalid value`；格式不对的输入（例如解析不了的 CIDR）或负数 `offset` 返回 **400** `invalid input`。把数据库错误转换成这些固定的输入错误响应时，不额外记录错误日志。`GET /api/stats/summary` 查询出错一律返回 500（见上文）。
+以 HTTP 500 报出的数据库故障，多数正文是以 `database error` 结尾的固定文案（部分接口带简短前缀，如 `failed to check template responses: database error`）。强制移除返回 `force remove failed`。更新动作时，若替换或清空父动作目标失败，整次更新回滚，接口返回 **500** `set xdrop targets: database error`。这些情况下原始错误都只写进 controller 日志。按 URL 里的 ID 读取对象时遇到数据库故障，不少接口会报成 **404** `<对象> not found`，也不记日志，所以单凭 404 不能断定对象不存在。请求因输入问题被数据库拒绝时，多数接口改回固定文案：重复值返回 **409** `already exists`；引用的对象不存在返回 **400** `referenced object not found`（DELETE 时为 **409** `in use`）；违反约束或缺必填值返回 **400** `invalid value`；格式不对的输入（例如解析不了的 CIDR）或负数 `offset` 返回 **400** `invalid input`。把数据库错误转换成这些固定的输入错误响应时，不额外记录错误日志。`GET /api/stats/summary` 查询出错一律返回 500（见上文）。
 
 除 `/api/login` 外，请求体 JSON 绑定失败返回 **400**，正文是校验器的原始文案。未知的 `/api/*` 路径，或已知路径用了不支持的方法，都返回 **404** `{"error":"not found"}`（没有 405）。
 

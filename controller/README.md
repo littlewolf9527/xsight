@@ -129,7 +129,7 @@ action_engine:
                            # automated xDrop blocking. BGP/webhook/shell are
                            # NOT gated by this setting.
   xdrop_narrow_pct: 80             # keep a {dominant_*}/{src_ip} field at this sample share
-  xdrop_min_sample_packets: 1000   # minimum sampled packets before narrowing (0 = no check)
+  xdrop_min_sample_packets: 100    # minimum sampled packets before narrowing (0 = no check)
   xdrop_topk_pct: 80               # top-K port rules: cumulative share to cover
   xdrop_topk_max: 8                # max rules per action (1-8; 1 = no top-K)
 

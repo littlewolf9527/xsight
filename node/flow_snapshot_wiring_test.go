@@ -6,7 +6,14 @@ import (
 )
 
 func TestFlowSnapshotSaveWiring(t *testing.T) {
-	fn := dao13fFunc(t, dao13fAST(t, "node/flow_main.go"), "runFlowMode")
+	file := dao13fAST(t, "node/flow_main.go")
+	run := dao13fFunc(t, file, "runFlowMode")
+	calls := dao13fCalls(run.Body, "reporter.NewFlow")
+	if len(calls) != 1 || len(calls[0].Args) != 3 ||
+		dao13fText(calls[0].Args[2]) != "newFlowApplyConfig(cfg, trie, aggregator, &activeListeners)" {
+		t.Fatal("runFlowMode must pass the flow config callback to reporter.NewFlow")
+	}
+	fn := dao13fFunc(t, file, "newFlowApplyConfig")
 	fields, saves := 0, 0
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		switch v := n.(type) {

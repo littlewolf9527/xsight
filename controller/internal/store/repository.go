@@ -131,6 +131,22 @@ type ThresholdRepo interface {
 	Delete(ctx context.Context, id int) error
 }
 
+const (
+	ActionParentRow     = "parent row"
+	ActionParentTargets = "parent targets"
+	ActionChildRow      = "child row"
+	ActionChildTargets  = "child targets"
+	ActionPairLink      = "pair link"
+)
+
+type ActionSetError struct {
+	Step string
+	Err  error
+}
+
+func (e *ActionSetError) Error() string { return e.Step + ": " + e.Err.Error() }
+func (e *ActionSetError) Unwrap() error { return e.Err }
+
 // ResponseRepo manages responses and their actions.
 type ResponseRepo interface {
 	List(ctx context.Context) ([]Response, error)
@@ -145,6 +161,9 @@ type ResponseRepo interface {
 	UpdateAction(ctx context.Context, a *ResponseAction) error
 	DeleteAction(ctx context.Context, id int) error
 	SetPairedWith(ctx context.Context, actionID int, pairedID *int) error
+	CreateActionSet(ctx context.Context, parent, child *ResponseAction, targets []int) (int, error)
+	UpdateActionSet(ctx context.Context, parent, child *ResponseAction, targets []int) error
+	DeleteActionSet(ctx context.Context, id int, pairedID *int) error
 	// Connector usage checks (for safe deletion)
 	CountActionsByWebhookConnector(ctx context.Context, connectorID int) (int, error)
 	CountActionsByShellConnector(ctx context.Context, connectorID int) (int, error)
@@ -487,6 +506,7 @@ type ActionManualOverrideRepo interface {
 type XDropTargetRepo interface {
 	List(ctx context.Context, actionID int) ([]XDropConnector, error)
 	Set(ctx context.Context, actionID int, connectorIDs []int) error
+	Replace(ctx context.Context, actionID int, connectorIDs []int) (previous []int, exists bool, err error)
 	CountByConnector(ctx context.Context, connectorID int) (int, error) // how many actions target this connector
 }
 

@@ -100,31 +100,18 @@ func executeBGP(ctx context.Context, s store.Store, engine *Engine, act store.Re
 
 	conn, err := s.BGPConnectors().Get(ctx, *act.BGPConnectorID)
 	if err != nil {
-		return &store.ActionExecutionLog{
-			AttackID:     attackDBID,
-			ActionID:     act.ID,
-			ActionType:   "bgp",
-			TriggerPhase: triggerPhase,
-			ResponseName: responseName,
-			Status:       "failed",
-			ConnectorID:  act.BGPConnectorID,
-			ErrorMessage: fmt.Sprintf("bgp connector %d not found: %v", *act.BGPConnectorID, err),
-			ExecutedAt:   time.Now(),
-		}, err
+		message := fmt.Sprintf("bgp connector %d not found: %v", *act.BGPConnectorID, err)
+		entry := newExecutionLog(attackDBID, act.ID, responseName, "bgp", triggerPhase, "failed")
+		entry.ConnectorID = act.BGPConnectorID
+		entry.ErrorMessage = message
+		return entry, err
 	}
 
 	if !conn.Enabled {
-		return recordSkip(&store.ActionExecutionLog{
-			AttackID:      attackDBID,
-			ActionID:      act.ID,
-			ActionType:    "bgp",
-			TriggerPhase:  triggerPhase,
-			ResponseName:  responseName,
-			ConnectorName: conn.Name,
-			Status:        "skipped",
-			ErrorMessage:  "bgp connector disabled",
-			ExecutedAt:    time.Now(),
-		}, SkipReasonConnectorDisabled), nil
+		entry := newExecutionLog(attackDBID, act.ID, responseName, "bgp", triggerPhase, "skipped")
+		entry.ConnectorName = conn.Name
+		entry.ErrorMessage = "bgp connector disabled"
+		return recordSkip(entry, SkipReasonConnectorDisabled), nil
 	}
 
 	// Determine the target prefix/IP to announce or withdraw
@@ -144,16 +131,10 @@ func executeBGP(ctx context.Context, s store.Store, engine *Engine, act store.Re
 	case "on_expired":
 		return bgpWithdraw(ctx, s, engine, conn, act, dstIP, attackDBID, responseName, triggerPhase)
 	default:
-		return recordSkip(&store.ActionExecutionLog{
-			AttackID:     attackDBID,
-			ActionID:     act.ID,
-			ActionType:   "bgp",
-			TriggerPhase: triggerPhase,
-			ResponseName: responseName,
-			Status:       "skipped",
-			ErrorMessage: fmt.Sprintf("unknown trigger_phase: %s", triggerPhase),
-			ExecutedAt:   time.Now(),
-		}, SkipReasonUnknownTriggerPhase), nil
+		message := fmt.Sprintf("unknown trigger_phase: %s", triggerPhase)
+		entry := newExecutionLog(attackDBID, act.ID, responseName, "bgp", triggerPhase, "skipped")
+		entry.ErrorMessage = message
+		return recordSkip(entry, SkipReasonUnknownTriggerPhase), nil
 	}
 }
 
@@ -202,19 +183,13 @@ func bgpAnnounce(ctx context.Context, s store.Store, engine *Engine, conn *store
 	})
 	if err != nil {
 		log.Printf("action: bgp attach failed attack=%d prefix=%s: %v", attackDBID, dstIP, err)
-		return &store.ActionExecutionLog{
-			AttackID:       attackDBID,
-			ActionID:       act.ID,
-			ActionType:     "bgp",
-			TriggerPhase:   triggerPhase,
-			ResponseName:   responseName,
-			ConnectorName:  conn.Name,
-			ConnectorID:    &connID,
-			Status:         "failed",
-			ErrorMessage:   fmt.Sprintf("attach: %v", err),
-			ExternalRuleID: externalRuleID,
-			ExecutedAt:     time.Now(),
-		}, err
+		message := fmt.Sprintf("attach: %v", err)
+		entry := newExecutionLog(attackDBID, act.ID, responseName, "bgp", triggerPhase, "failed")
+		entry.ConnectorName = conn.Name
+		entry.ConnectorID = &connID
+		entry.ErrorMessage = message
+		entry.ExternalRuleID = externalRuleID
+		return entry, err
 	}
 
 	if !attachResult.NeedAnnounce {
@@ -231,19 +206,12 @@ func bgpAnnounce(ctx context.Context, s store.Store, engine *Engine, conn *store
 		log.Printf("action: bgp attach shared prefix=%s announcement_id=%d attack=%d",
 			dstIP, attachResult.AnnouncementID, attackDBID)
 		detail := fmt.Sprintf("attached to announcement_id=%d (shared)", attachResult.AnnouncementID)
-		return &store.ActionExecutionLog{
-			AttackID:       attackDBID,
-			ActionID:       act.ID,
-			ActionType:     "bgp",
-			TriggerPhase:   triggerPhase,
-			ResponseName:   responseName,
-			ConnectorName:  conn.Name,
-			ConnectorID:    &connID,
-			Status:         "success",
-			Detail:         detail,
-			ExternalRuleID: externalRuleID,
-			ExecutedAt:     time.Now(),
-		}, nil
+		entry := newExecutionLog(attackDBID, act.ID, responseName, "bgp", triggerPhase, "success")
+		entry.ConnectorName = conn.Name
+		entry.ConnectorID = &connID
+		entry.Detail = detail
+		entry.ExternalRuleID = externalRuleID
+		return entry, nil
 	}
 
 	// First attach — execute vtysh network.
@@ -286,23 +254,17 @@ func bgpAnnounce(ctx context.Context, s store.Store, engine *Engine, conn *store
 					attachResult.AnnouncementID, cErr)
 			}
 		}
-		return &store.ActionExecutionLog{
-			AttackID:       attackDBID,
-			ActionID:       act.ID,
-			ActionType:     "bgp",
-			TriggerPhase:   triggerPhase,
-			ResponseName:   responseName,
-			ConnectorName:  conn.Name,
-			ConnectorID:    &connID,
-			Status:         "failed",
-			ErrorMessage:   errorMessage,
-			Detail:         detail,
-			RequestBody:    cmd,
-			ResponseBody:   out,
-			ExternalRuleID: externalRuleID,
-			DurationMs:     durationMs,
-			ExecutedAt:     t0,
-		}, vErr
+		entry := newExecutionLog(attackDBID, act.ID, responseName, "bgp", triggerPhase, "failed")
+		entry.ConnectorName = conn.Name
+		entry.ConnectorID = &connID
+		entry.ErrorMessage = errorMessage
+		entry.Detail = detail
+		entry.RequestBody = cmd
+		entry.ResponseBody = out
+		entry.ExternalRuleID = externalRuleID
+		entry.DurationMs = durationMs
+		entry.ExecutedAt = t0
+		return entry, vErr
 	}
 
 	metrics.RecordVtysh("announce", "success")
@@ -314,22 +276,16 @@ func bgpAnnounce(ctx context.Context, s store.Store, engine *Engine, conn *store
 	}
 	log.Printf("action: bgp announce %s route-map=%s connector=%s announcement_id=%d",
 		dstIP, routeMap, conn.Name, attachResult.AnnouncementID)
-	return &store.ActionExecutionLog{
-		AttackID:       attackDBID,
-		ActionID:       act.ID,
-		ActionType:     "bgp",
-		TriggerPhase:   triggerPhase,
-		ResponseName:   responseName,
-		ConnectorName:  conn.Name,
-		ConnectorID:    &connID,
-		Status:         "success",
-		Detail:         detail,
-		RequestBody:    cmd,
-		ResponseBody:   out,
-		ExternalRuleID: externalRuleID,
-		DurationMs:     durationMs,
-		ExecutedAt:     t0,
-	}, nil
+	entry := newExecutionLog(attackDBID, act.ID, responseName, "bgp", triggerPhase, "success")
+	entry.ConnectorName = conn.Name
+	entry.ConnectorID = &connID
+	entry.Detail = detail
+	entry.RequestBody = cmd
+	entry.ResponseBody = out
+	entry.ExternalRuleID = externalRuleID
+	entry.DurationMs = durationMs
+	entry.ExecutedAt = t0
+	return entry, nil
 }
 
 // bgpWithdraw detaches this attack from the announcement. Depending on
@@ -360,55 +316,35 @@ func bgpWithdraw(ctx context.Context, s store.Store, engine *Engine, conn *store
 	}
 	if overridden {
 		log.Printf("action: bgp withdraw skipping %s (manual override, attack=%d)", externalRuleID, attackDBID)
-		return recordSkip(&store.ActionExecutionLog{
-			AttackID:       attackDBID,
-			ActionID:       act.ID,
-			ActionType:     "bgp",
-			TriggerPhase:   triggerPhase,
-			ResponseName:   responseName,
-			ConnectorName:  conn.Name,
-			ConnectorID:    &connID,
-			Status:         "skipped",
-			SkipReason:     SkipReasonManualOverride,
-			ErrorMessage:   "force-removed by operator",
-			ExternalRuleID: externalRuleID,
-			ExecutedAt:     time.Now(),
-		}, SkipReasonManualOverride), nil
+		entry := newExecutionLog(attackDBID, act.ID, responseName, "bgp", triggerPhase, "skipped")
+		entry.ConnectorName = conn.Name
+		entry.ConnectorID = &connID
+		entry.SkipReason = SkipReasonManualOverride
+		entry.ErrorMessage = "force-removed by operator"
+		entry.ExternalRuleID = externalRuleID
+		return recordSkip(entry, SkipReasonManualOverride), nil
 	}
 
 	result, err := s.BGPAnnouncements().Detach(ctx, attackDBID, dstIP, routeMap, connID)
 	if err != nil {
-		return &store.ActionExecutionLog{
-			AttackID:       attackDBID,
-			ActionID:       act.ID,
-			ActionType:     "bgp",
-			TriggerPhase:   triggerPhase,
-			ResponseName:   responseName,
-			ConnectorName:  conn.Name,
-			ConnectorID:    &connID,
-			Status:         "failed",
-			ErrorMessage:   fmt.Sprintf("detach: %v", err),
-			ExternalRuleID: externalRuleID,
-			ExecutedAt:     time.Now(),
-		}, err
+		message := fmt.Sprintf("detach: %v", err)
+		entry := newExecutionLog(attackDBID, act.ID, responseName, "bgp", triggerPhase, "failed")
+		entry.ConnectorName = conn.Name
+		entry.ConnectorID = &connID
+		entry.ErrorMessage = message
+		entry.ExternalRuleID = externalRuleID
+		return entry, err
 	}
 
 	if result.AnnouncementID == 0 {
 		// No announcement found — attack never attached. Idempotent success.
 		log.Printf("action: bgp detach no-op (no announcement) attack=%d prefix=%s", attackDBID, dstIP)
-		return &store.ActionExecutionLog{
-			AttackID:       attackDBID,
-			ActionID:       act.ID,
-			ActionType:     "bgp",
-			TriggerPhase:   triggerPhase,
-			ResponseName:   responseName,
-			ConnectorName:  conn.Name,
-			ConnectorID:    &connID,
-			Status:         "success",
-			Detail:         "no announcement to detach (idempotent)",
-			ExternalRuleID: externalRuleID,
-			ExecutedAt:     time.Now(),
-		}, nil
+		entry := newExecutionLog(attackDBID, act.ID, responseName, "bgp", triggerPhase, "success")
+		entry.ConnectorName = conn.Name
+		entry.ConnectorID = &connID
+		entry.Detail = "no announcement to detach (idempotent)"
+		entry.ExternalRuleID = externalRuleID
+		return entry, nil
 	}
 
 	// Shared detach: refcount > 0 after decrement, nothing to do.
@@ -417,19 +353,12 @@ func bgpWithdraw(ctx context.Context, s store.Store, engine *Engine, conn *store
 			result.AnnouncementID, result.RefcountAfter, attackDBID)
 		detail := fmt.Sprintf("detached from announcement_id=%d (refcount=%d, kept active)",
 			result.AnnouncementID, result.RefcountAfter)
-		return &store.ActionExecutionLog{
-			AttackID:       attackDBID,
-			ActionID:       act.ID,
-			ActionType:     "bgp",
-			TriggerPhase:   triggerPhase,
-			ResponseName:   responseName,
-			ConnectorName:  conn.Name,
-			ConnectorID:    &connID,
-			Status:         "success",
-			Detail:         detail,
-			ExternalRuleID: externalRuleID,
-			ExecutedAt:     time.Now(),
-		}, nil
+		entry := newExecutionLog(attackDBID, act.ID, responseName, "bgp", triggerPhase, "success")
+		entry.ConnectorName = conn.Name
+		entry.ConnectorID = &connID
+		entry.Detail = detail
+		entry.ExternalRuleID = externalRuleID
+		return entry, nil
 	}
 
 	// Delayed path: the announcement is already in 'delayed' status.
@@ -445,23 +374,23 @@ func bgpWithdraw(ctx context.Context, s store.Store, engine *Engine, conn *store
 			// Just return the scheduled log.
 			detail := fmt.Sprintf("delayed withdraw in %dm (announcement_id=%d, timer externally managed)",
 				result.DelayMinutes, annID)
-			return &store.ActionExecutionLog{
-				AttackID: attackDBID, ActionID: act.ID, ActionType: "bgp",
-				TriggerPhase: triggerPhase, ResponseName: responseName,
-				ConnectorName: conn.Name, ConnectorID: &connID,
-				Status:         "scheduled",
-				Detail:         detail,
-				ScheduledFor:   &scheduledFor,
-				ExternalRuleID: externalRuleID,
-				ExecutedAt:     time.Now(),
-			}, nil
+			entry := newExecutionLog(attackDBID, act.ID, responseName, "bgp", triggerPhase, "scheduled")
+			entry.ConnectorName = conn.Name
+			entry.ConnectorID = &connID
+			entry.Detail = detail
+			entry.ScheduledFor = &scheduledFor
+			entry.ExternalRuleID = externalRuleID
+			return entry, nil
 		}
 
 		schedID, cancelCtx, perr := engine.ScheduleDelayForAnnouncement(ctx, annID, result.Gen, scheduledFor)
 		if bgpStateNotApplied(perr, annID, result.Gen, "schedule") {
-			return recordSkip(&store.ActionExecutionLog{AttackID: attackDBID, ActionID: act.ID, ActionType: "bgp", TriggerPhase: triggerPhase,
-				ResponseName: responseName, ConnectorName: conn.Name, ConnectorID: &connID, ExternalRuleID: externalRuleID,
-				Status: "skipped", Detail: "superseded by newer announcement generation", ExecutedAt: time.Now()}, SkipReasonStaleGeneration), nil
+			entry := newExecutionLog(attackDBID, act.ID, responseName, "bgp", triggerPhase, "skipped")
+			entry.ConnectorName = conn.Name
+			entry.ConnectorID = &connID
+			entry.ExternalRuleID = externalRuleID
+			entry.Detail = "superseded by newer announcement generation"
+			return recordSkip(entry, SkipReasonStaleGeneration), nil
 		}
 		if perr != nil {
 			log.Printf("action: bgp ScheduleDelay persist failed announcement_id=%d: %v", annID, perr)
@@ -475,16 +404,14 @@ func bgpWithdraw(ctx context.Context, s store.Store, engine *Engine, conn *store
 				metrics.StateWriteFailures.WithLabelValues("bgp_ann_state").Inc()
 				log.Printf("ERROR action: bgp MarkFailedWithdraw announcement_id=%d: %v", annID, err)
 			}
-			return &store.ActionExecutionLog{
-				AttackID: attackDBID, ActionID: act.ID, ActionType: "bgp",
-				TriggerPhase: triggerPhase, ResponseName: responseName,
-				ConnectorName: conn.Name, ConnectorID: &connID,
-				Status:         "failed",
-				ErrorMessage:   fmt.Sprintf("schedule persist failed: %v", perr),
-				Detail:         detail,
-				ExternalRuleID: externalRuleID,
-				ExecutedAt:     time.Now(),
-			}, perr
+			message := fmt.Sprintf("schedule persist failed: %v", perr)
+			entry := newExecutionLog(attackDBID, act.ID, responseName, "bgp", triggerPhase, "failed")
+			entry.ConnectorName = conn.Name
+			entry.ConnectorID = &connID
+			entry.ErrorMessage = message
+			entry.Detail = detail
+			entry.ExternalRuleID = externalRuleID
+			return entry, perr
 		}
 
 		// Goroutine waits for timer or cancellation.
@@ -493,17 +420,15 @@ func bgpWithdraw(ctx context.Context, s store.Store, engine *Engine, conn *store
 
 		detail := fmt.Sprintf("delayed withdraw in %dm (announcement_id=%d, scheduled_id=%d)",
 			result.DelayMinutes, annID, schedID)
-		return &store.ActionExecutionLog{
-			AttackID: attackDBID, ActionID: act.ID, ActionType: "bgp",
-			TriggerPhase: triggerPhase, ResponseName: responseName,
-			ConnectorName: conn.Name, ConnectorID: &connID,
-			Status:         "scheduled",
-			Detail:         detail,
-			ErrorMessage:   fmt.Sprintf("delayed withdraw in %dm", result.DelayMinutes),
-			ScheduledFor:   &scheduledFor,
-			ExternalRuleID: externalRuleID,
-			ExecutedAt:     time.Now(),
-		}, nil
+		message := fmt.Sprintf("delayed withdraw in %dm", result.DelayMinutes)
+		entry := newExecutionLog(attackDBID, act.ID, responseName, "bgp", triggerPhase, "scheduled")
+		entry.ConnectorName = conn.Name
+		entry.ConnectorID = &connID
+		entry.Detail = detail
+		entry.ErrorMessage = message
+		entry.ScheduledFor = &scheduledFor
+		entry.ExternalRuleID = externalRuleID
+		return entry, nil
 	}
 
 	// Immediate withdraw: refcount=0, delay=0. Detach already transitioned
@@ -650,23 +575,17 @@ func performBGPWithdraw(ctx context.Context, s store.Store, conn *store.BGPConne
 			}); mErr != nil {
 				recordStateError(mErr, "withdrawn")
 			}
-			return &store.ActionExecutionLog{
-				AttackID:       attackDBID,
-				ActionID:       act.ID,
-				ActionType:     "bgp",
-				TriggerPhase:   triggerPhase,
-				ResponseName:   responseName,
-				ConnectorName:  conn.Name,
-				ConnectorID:    &connID,
-				Status:         "success",
-				ErrorMessage:   "idempotent: route already withdrawn" + stateError,
-				Detail:         stateDetail,
-				RequestBody:    cmd,
-				ResponseBody:   out,
-				ExternalRuleID: externalRuleID,
-				DurationMs:     durationMs,
-				ExecutedAt:     t0,
-			}, nil
+			entry := newExecutionLog(attackDBID, act.ID, responseName, "bgp", triggerPhase, "success")
+			entry.ConnectorName = conn.Name
+			entry.ConnectorID = &connID
+			entry.ErrorMessage = "idempotent: route already withdrawn" + stateError
+			entry.Detail = stateDetail
+			entry.RequestBody = cmd
+			entry.ResponseBody = out
+			entry.ExternalRuleID = externalRuleID
+			entry.DurationMs = durationMs
+			entry.ExecutedAt = t0
+			return entry, nil
 		}
 		// Real failure.
 		metrics.RecordVtysh("withdraw", "failed")
@@ -675,23 +594,17 @@ func performBGPWithdraw(ctx context.Context, s store.Store, conn *store.BGPConne
 		}); mErr != nil {
 			recordStateError(mErr, "failed_withdraw")
 		}
-		return &store.ActionExecutionLog{
-			AttackID:       attackDBID,
-			ActionID:       act.ID,
-			ActionType:     "bgp",
-			TriggerPhase:   triggerPhase,
-			ResponseName:   responseName,
-			ConnectorName:  conn.Name,
-			ConnectorID:    &connID,
-			Status:         "failed",
-			ErrorMessage:   fmt.Sprintf("%v (%s)", vErr, outStr) + stateError,
-			Detail:         stateDetail,
-			RequestBody:    cmd,
-			ResponseBody:   out,
-			ExternalRuleID: externalRuleID,
-			DurationMs:     durationMs,
-			ExecutedAt:     t0,
-		}, vErr
+		entry := newExecutionLog(attackDBID, act.ID, responseName, "bgp", triggerPhase, "failed")
+		entry.ConnectorName = conn.Name
+		entry.ConnectorID = &connID
+		entry.ErrorMessage = fmt.Sprintf("%v (%s)", vErr, outStr) + stateError
+		entry.Detail = stateDetail
+		entry.RequestBody = cmd
+		entry.ResponseBody = out
+		entry.ExternalRuleID = externalRuleID
+		entry.DurationMs = durationMs
+		entry.ExecutedAt = t0
+		return entry, vErr
 	}
 
 	// Success.
@@ -702,23 +615,17 @@ func performBGPWithdraw(ctx context.Context, s store.Store, conn *store.BGPConne
 	}); mErr != nil {
 		recordStateError(mErr, "withdrawn")
 	}
-	return &store.ActionExecutionLog{
-		AttackID:       attackDBID,
-		ActionID:       act.ID,
-		ActionType:     "bgp",
-		TriggerPhase:   triggerPhase,
-		ResponseName:   responseName,
-		ConnectorName:  conn.Name,
-		ConnectorID:    &connID,
-		Status:         "success",
-		ErrorMessage:   strings.TrimPrefix(stateError, "; "),
-		Detail:         stateDetail,
-		RequestBody:    cmd,
-		ResponseBody:   out,
-		ExternalRuleID: externalRuleID,
-		DurationMs:     durationMs,
-		ExecutedAt:     t0,
-	}, nil
+	entry := newExecutionLog(attackDBID, act.ID, responseName, "bgp", triggerPhase, "success")
+	entry.ConnectorName = conn.Name
+	entry.ConnectorID = &connID
+	entry.ErrorMessage = strings.TrimPrefix(stateError, "; ")
+	entry.Detail = stateDetail
+	entry.RequestBody = cmd
+	entry.ResponseBody = out
+	entry.ExternalRuleID = externalRuleID
+	entry.DurationMs = durationMs
+	entry.ExecutedAt = t0
+	return entry, nil
 }
 
 // RecoverBGPRoutes restores ephemeral FRR configuration from announcement state.

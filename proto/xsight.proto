@@ -82,8 +82,14 @@ message FlowSample {
   uint32 dst_port    = 4;
   uint32 protocol    = 5;  // 6=TCP, 17=UDP, 1=ICMP
   uint32 tcp_flags   = 6;  // cumulative OR of all TCP flags
+  // For legacy controllers only. XDP nodes report raw sample counts here,
+  // while flow nodes report estimates scaled by the sampling rate.
   uint64 packets     = 7;
   uint64 bytes_total = 8;
+  uint64 sampled_packets = 9;  // Packets actually sampled. 0 = unreported by a legacy node.
+  // Both node types apply sampling rates to these estimates.
+  uint64 estimated_packets = 10;
+  uint64 estimated_bytes = 11;
 }
 
 message IPStats {

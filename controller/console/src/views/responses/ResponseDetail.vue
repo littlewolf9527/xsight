@@ -15,14 +15,16 @@ import type { Connector, Form, Phase, Row } from './data'
 const { t } = useI18n(), route = useRoute()
 const detail = ref<Row>(), error = ref(''), missing = ref(false), loaded = ref(false), saving = ref(false)
 const basic = reactive({ name: '', description: '', enabled: true })
-const basicError = ref(''), connectors = ref<Record<string, Connector[]>>({}), xdropFailed = ref(false)
+const basicError = ref(''), connectors = ref<Record<string, Connector[]>>({}), failed = ref<Record<string, boolean>>({})
 const editing = ref(false), form = ref<Form>(defaults()), phase = ref<Phase>('on_detected'), confirmID = ref<number>()
 let generation = 0, opening = 0, alive = true, controller = new AbortController()
 let readSequence = 0
+// Saved values the action list does not show yet; used when an action is edited again before the reload arrives.
+const unsynced = new Map<number, Row>()
 const phases: Phase[] = ['on_detected', 'on_expired']
 const rid = computed(() => Number(route.params.id))
 function accept(data: Row, initialize = false) {
-  detail.value = data
+  detail.value = data; unsynced.clear()
   if (initialize) Object.assign(basic, { name: data.response.name, description: data.response.description,
     enabled: data.response.enabled !== false })
 }
@@ -43,14 +45,14 @@ async function load() {
 watch(() => route.params.id, () => {
   generation++; opening++; controller.abort(); controller = new AbortController()
   detail.value = undefined; loaded.value = false; editing.value = false; confirmID.value = undefined
-  basicError.value = ''; connectors.value = {}; xdropFailed.value = false
+  basicError.value = ''; connectors.value = {}; failed.value = {}; unsynced.clear()
   const seq = generation
   void load()
   for (const kind of ['webhook', 'shell', 'bgp', 'xdrop']) {
     void request<Connector[] | null>(`/api/settings/${kind}-connectors`, { signal: controller.signal })
       .then(data => { if (alive && seq === generation) connectors.value[kind] = data ?? [] })
       .catch(() => {
-        if (alive && seq === generation) { connectors.value[kind] = []; if (kind === 'xdrop') xdropFailed.value = true }
+        if (alive && seq === generation) { connectors.value[kind] = []; failed.value[kind] = true }
       })
   }
 }, { immediate: true })
@@ -69,13 +71,14 @@ async function update() {
 async function open(action?: Row, nextPhase: Phase = 'on_detected') {
   const seq = ++opening
   if (!action) { form.value = defaults(); phase.value = nextPhase; editing.value = true; return }
+  const current: Row = { ...action, ...unsynced.get(action.id) }
   let rows: Row[] | null = [], success = false
   try {
     rows = await request<Row[] | null>(`/api/actions/${action.id}/preconditions`, { signal: controller.signal })
     success = true
   } catch { /* The editor must remain available with read-only conditions. */ }
   if (!alive || seq !== opening) return
-  form.value = fill(action, success, rows); phase.value = action.trigger_phase; editing.value = true
+  form.value = fill(current, success, rows); phase.value = action.trigger_phase; editing.value = true
 }
 async function remove(action: Row) {
   const seq = generation
@@ -88,12 +91,15 @@ const runLabel = (value: string) => value === '' ? '""'
   : ['once', 'periodic', 'retry_until_success'].includes(value) ? t('responses.' + value) : value
 const executionLabel = (value: string) => !value || value === 'automatic' ? t('responses.automatic')
   : value === 'manual' ? t('responses.manual') : value
-async function refreshActions(id: number) {
+async function refreshActions(id: number, saved?: Row) {
   if (!alive || id !== rid.value) return
+  if (saved) unsynced.set(saved.id, saved)
   const seq = generation, read = ++readSequence
   try {
     const data = await request<Row>(`/api/responses/${id}`, { signal: controller.signal })
-    if (alive && seq === generation && read === readSequence && detail.value) detail.value.actions = data.actions ?? []
+    if (alive && seq === generation && read === readSequence && detail.value) {
+      detail.value.actions = data.actions ?? []; unsynced.clear()
+    }
   } catch { /* Preserve the write result and the editor form. */ }
 }
 </script>
@@ -129,7 +135,7 @@ async function refreshActions(id: number) {
             <td class="num">{{ a.priority }}</td><td><span class="mono">{{ a.action_type }}</span>
               <span v-if="a.action_type !== 'webhook'" class="rs-first pill">{{ t('responses.firstMatch') }}
                 <XTip :text="t('responses.firstMatchHint')" wide /></span></td>
-            <td class="mono">{{ connectorName(a, connectors.xdrop ?? [], xdropFailed, t('responses.allNodes')) }}</td>
+            <td class="mono">{{ connectorName(a, connectors.xdrop ?? [], failed.xdrop === true, t('responses.allNodes')) }}</td>
             <td :class="{ mono: !['once', 'periodic', 'retry_until_success'].includes(a.run_mode) }">
               {{ runLabel(a.run_mode) }}<XTip v-if="a.run_mode === ''" :text="t('responses.legacyRun')" /></td>
             <td>{{ executionLabel(a.execution) }}</td><td><span class="pill" :class="{ ok: a.enabled !== false }">
@@ -144,7 +150,7 @@ async function refreshActions(id: number) {
             @update:model-value="confirmID = undefined" /></td></tr></template></tbody></table>
           <XEmpty v-if="!rows(p).length" /></div></section>
       <ActionEditor v-if="editing" v-model="editing" :form="form" :phase="phase"
-        :responseID="rid" :connectors="connectors" :viewing="!isAdmin()" @refresh="refreshActions" />
+        :responseID="rid" :connectors="connectors" :failed="failed" :viewing="!isAdmin()" @refresh="refreshActions" />
     </template><XEmpty v-else-if="!loaded" loading />
   </div>
 </template>

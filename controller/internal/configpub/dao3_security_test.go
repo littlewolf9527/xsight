@@ -26,8 +26,7 @@ func (r dao3PushPrefixes) List(context.Context) ([]store.WatchPrefix, error) {
 func (dao3PushThresholds) List(context.Context) ([]store.Threshold, error) { return nil, nil }
 func TestDao3_T5d_Publisher(t *testing.T) {
 	s := &dao3PushStore{rows: []store.WatchPrefix{{Prefix: "::/0", Enabled: true}, {Prefix: "2001:db8::/32", Enabled: true}, {Prefix: "0.0.0.0/0", Enabled: true}}}
-	p := New(s, nil, nil)
-	cfg, err := p.buildWatchConfig(context.Background())
+	cfg, err := BuildWatchConfig(context.Background(), s)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,15 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"github.com/littlewolf9527/xsight/controller/internal/action"
 	"github.com/littlewolf9527/xsight/controller/internal/store"
 )
@@ -89,7 +90,11 @@ func getResponse(deps Dependencies) gin.HandlerFunc {
 			return
 		}
 		// Include enriched actions
-		actions, _ := deps.Store.Responses().ListActions(c, id)
+		actions, err := deps.Store.Responses().ListActions(c, id)
+		if err != nil {
+			dbError(c, "", err)
+			return
+		}
 		views := make([]actionView, len(actions))
 		for i, act := range actions {
 			v := actionView{ResponseAction: act}
@@ -110,7 +115,11 @@ func getResponse(deps Dependencies) gin.HandlerFunc {
 					}
 				}
 			case store.ActionTypeXDrop:
-				targets, _ := deps.Store.XDropTargets().List(c, act.ID)
+				targets, err := deps.Store.XDropTargets().List(c, act.ID)
+				if err != nil {
+					dbError(c, "", err)
+					return
+				}
 				ids := make([]int, len(targets))
 				for j, t := range targets {
 					ids[j] = t.ID
@@ -415,42 +424,22 @@ func createAction(deps Dependencies) gin.HandlerFunc {
 			return
 		}
 		act := dtoToAction(dto, respID)
-		id, err := deps.Store.Responses().CreateAction(c, &act)
+		child := createPairedOnExpired(&act)
+		id, err := deps.Store.Responses().CreateActionSet(c, &act, child, dto.TargetNodeIDs)
 		if err != nil {
-			dbError(c, "", err)
+			prefix := ""
+			if failure, ok := errors.AsType[*store.ActionSetError](err); ok {
+				switch failure.Step {
+				case store.ActionParentTargets:
+					prefix = "set xdrop targets: "
+				case store.ActionChildRow, store.ActionChildTargets:
+					prefix = "failed to create paired on_expired action: "
+				case store.ActionPairLink:
+					prefix = "failed to link paired action: "
+				}
+			}
+			dbError(c, prefix, err)
 			return
-		}
-		// Save xDrop targets if provided
-		if act.ActionType == store.ActionTypeXDrop && len(dto.TargetNodeIDs) > 0 {
-			if err := deps.Store.XDropTargets().Set(c, id, dto.TargetNodeIDs); err != nil {
-				// Rollback: delete the action we just created
-				_ = deps.Store.Responses().DeleteAction(c, id)
-				dbError(c, "set xdrop targets: ", err)
-				return
-			}
-		}
-		var pairedID int
-		// Auto-pair: create matching on_expired action for xDrop/BGP
-		if (dto.ActionType == store.ActionTypeXDrop || dto.ActionType == store.ActionTypeBGP) && dto.TriggerPhase == store.TriggerPhaseOnDetected {
-			pairedID, err = createPairedOnExpired(c, deps.Store, &act, id, respID, dto.TargetNodeIDs)
-			if err != nil {
-				// Rollback: delete the on_detected action we just created
-				_ = deps.Store.Responses().DeleteAction(c, id)
-				dbError(c, "failed to create paired on_expired action: ", err)
-				return
-			}
-			// Set paired_with on the on_detected action
-			if err := deps.Store.Responses().SetPairedWith(c, id, &pairedID); err != nil {
-				// Rollback both actions
-				_ = deps.Store.Responses().DeleteAction(c, pairedID)
-				_ = deps.Store.Responses().DeleteAction(c, id)
-				dbError(c, "failed to link paired action: ", err)
-				return
-			}
-		}
-		act.ID = id
-		if (dto.ActionType == store.ActionTypeXDrop || dto.ActionType == store.ActionTypeBGP) && dto.TriggerPhase == store.TriggerPhaseOnDetected {
-			act.PairedWith = &pairedID
 		}
 		publishAfterChange(c, deps, "response_action", strconv.Itoa(id), "create", makeDiff(nil, auditAction(&act, dto.TargetNodeIDs, true)))
 		created(c, gin.H{"id": id})
@@ -458,9 +447,12 @@ func createAction(deps Dependencies) gin.HandlerFunc {
 }
 
 // createPairedOnExpired auto-generates the matching on_expired action for an xDrop/BGP on_detected action.
-func createPairedOnExpired(ctx context.Context, s store.Store, parent *store.ResponseAction, parentID, respID int, xdropTargets []int) (int, error) {
+func createPairedOnExpired(parent *store.ResponseAction) *store.ResponseAction {
+	if parent.TriggerPhase != store.TriggerPhaseOnDetected || (parent.ActionType != store.ActionTypeXDrop && parent.ActionType != store.ActionTypeBGP) {
+		return nil
+	}
 	child := store.ResponseAction{
-		ResponseID:      respID,
+		ResponseID:      parent.ResponseID,
 		ActionType:      parent.ActionType,
 		ExecutionPolicy: "once_on_exit",
 		Priority:        parent.Priority,
@@ -480,22 +472,10 @@ func createPairedOnExpired(ctx context.Context, s store.Store, parent *store.Res
 		child.BGPWithdrawDelayMinutes = parent.BGPWithdrawDelayMinutes
 		child.BGPRouteMap = parent.BGPRouteMap
 	}
-	childID, err := s.Responses().CreateAction(ctx, &child)
-	if err != nil {
-		return 0, err
-	}
-	// Copy xDrop targets to the paired action
-	if parent.ActionType == store.ActionTypeXDrop && len(xdropTargets) > 0 {
-		if err := s.XDropTargets().Set(ctx, childID, xdropTargets); err != nil {
-			// Rollback: delete the child action
-			_ = s.Responses().DeleteAction(ctx, childID)
-			return 0, fmt.Errorf("set xdrop targets for paired action %d: %w", childID, err)
-		}
-	}
-	return childID, nil
+	return &child
 }
 
-// cloneAction keeps rollback snapshots independent of DTO binding and repository aliases.
+// cloneAction keeps snapshots independent of DTO binding and repository aliases.
 func cloneAction(a *store.ResponseAction) *store.ResponseAction {
 	copy := *a
 	copy.Config, copy.Preconditions, copy.XDropCustomPayload = slices.Clone(a.Config), slices.Clone(a.Preconditions), slices.Clone(a.XDropCustomPayload)
@@ -542,7 +522,7 @@ func updateAction(deps Dependencies) gin.HandlerFunc {
 		// Merge semantics: pre-populate the DTO from the existing action so a
 		// partial PUT (e.g. only bgp_withdraw_delay_minutes) doesn't clobber
 		// unset fields. JSON Unmarshal only overwrites keys present in the body.
-		dto := actionToDTO(old)
+		dto := actionToDTO(cloneAction(old))
 		var beforeTargets []int
 		var targetsErr error
 		beforeTargetsKnown := false
@@ -604,50 +584,33 @@ func updateAction(deps Dependencies) gin.HandlerFunc {
 		act.PairedWith = old.PairedWith // preserve pairing
 		// The DTO omits legacy conditions; clearing them would fail open.
 		act.Preconditions = old.Preconditions
-		if err := deps.Store.Responses().UpdateAction(c, &act); err != nil {
+		var child *store.ResponseAction
+		if old.PairedWith != nil && (act.ActionType == store.ActionTypeXDrop || act.ActionType == store.ActionTypeBGP) {
+			var err error
+			child, err = syncPairedOnExpired(c, deps.Store, &act, *old.PairedWith)
+			if err != nil {
+				errResponse(c, http.StatusInternalServerError, storeInternal(c, "failed to sync paired action: ", err))
+				return
+			}
+		}
+		if err := deps.Store.Responses().UpdateActionSet(c, &act, child, dto.TargetNodeIDs); err != nil {
+			if failure, ok := errors.AsType[*store.ActionSetError](err); ok {
+				switch failure.Step {
+				case store.ActionParentRow:
+					if errors.Is(failure.Err, pgx.ErrNoRows) {
+						errResponse(c, http.StatusNotFound, "action not found")
+						return
+					}
+				case store.ActionParentTargets:
+					errResponse(c, http.StatusInternalServerError, storeInternal(c, "set xdrop targets: ", err))
+					return
+				case store.ActionChildRow, store.ActionChildTargets:
+					errResponse(c, http.StatusInternalServerError, storeInternal(c, "failed to sync paired action: ", err))
+					return
+				}
+			}
 			dbError(c, "", err)
 			return
-		}
-		rollback := func(msg string, child *store.ResponseAction, targetsWritten bool) string {
-			var failures []string
-			record := func(step string, err error) {
-				if err != nil {
-					log.Printf("action: rollback %s for action %d failed: %v", step, id, err)
-					failures = append(failures, step)
-				}
-			}
-			if child != nil {
-				record("child row", deps.Store.Responses().UpdateAction(c, child))
-			}
-			if targetsWritten {
-				if beforeTargetsKnown {
-					record("parent targets", deps.Store.XDropTargets().Set(c, id, beforeTargets))
-				} else {
-					record("parent targets", fmt.Errorf("previous value unknown"))
-					failures[len(failures)-1] = "parent targets: previous value unknown"
-				}
-			}
-			record("parent row", deps.Store.Responses().UpdateAction(c, before))
-			if len(failures) > 0 {
-				msg += "; rollback incomplete: " + strings.Join(failures, "; ")
-			}
-			return msg
-		}
-		// Update xDrop targets
-		if act.ActionType == store.ActionTypeXDrop {
-			if err := deps.Store.XDropTargets().Set(c, id, dto.TargetNodeIDs); err != nil {
-				errResponse(c, http.StatusInternalServerError, rollback(storeInternal(c, "set xdrop targets: ", err), nil, false))
-				return
-			}
-		} else {
-			_ = deps.Store.XDropTargets().Set(c, id, nil)
-		}
-		// Sync paired on_expired action if this is an on_detected xDrop/BGP
-		if old.PairedWith != nil && (act.ActionType == store.ActionTypeXDrop || act.ActionType == store.ActionTypeBGP) {
-			if child, err := syncPairedOnExpired(c, deps.Store, &act, *old.PairedWith, dto.TargetNodeIDs); err != nil {
-				errResponse(c, http.StatusInternalServerError, rollback(storeInternal(c, "failed to sync paired action: ", err), child, act.ActionType == store.ActionTypeXDrop))
-				return
-			}
 		}
 		publishAfterChange(c, deps, "response_action", strconv.Itoa(id), "update", makeDiff(auditAction(before, beforeTargets, beforeTargetsKnown), auditAction(&act, dto.TargetNodeIDs, true)))
 		ok(c, gin.H{"ok": true})
@@ -655,12 +618,15 @@ func updateAction(deps Dependencies) gin.HandlerFunc {
 }
 
 // syncPairedOnExpired propagates changes from on_detected to its paired on_expired action.
-func syncPairedOnExpired(ctx context.Context, s store.Store, parent *store.ResponseAction, pairedID int, xdropTargets []int) (*store.ResponseAction, error) {
+func syncPairedOnExpired(ctx context.Context, s store.Store, parent *store.ResponseAction, pairedID int) (*store.ResponseAction, error) {
 	child, err := s.Responses().GetAction(ctx, pairedID)
-	if err != nil || child == nil {
+	if err != nil {
 		return nil, fmt.Errorf("get paired action %d: %w", pairedID, err)
 	}
-	beforeChild := cloneAction(child)
+	if child == nil {
+		return nil, fmt.Errorf("get paired action %d: not found", pairedID)
+	}
+	child = cloneAction(child)
 	child.Enabled = parent.Enabled
 	child.Priority = parent.Priority
 	switch parent.ActionType {
@@ -671,16 +637,7 @@ func syncPairedOnExpired(ctx context.Context, s store.Store, parent *store.Respo
 		child.BGPWithdrawDelayMinutes = parent.BGPWithdrawDelayMinutes
 		child.BGPRouteMap = parent.BGPRouteMap
 	}
-	if err := s.Responses().UpdateAction(ctx, child); err != nil {
-		return nil, fmt.Errorf("update paired action %d: %w", pairedID, err)
-	}
-	// Sync xDrop targets
-	if parent.ActionType == store.ActionTypeXDrop {
-		if err := s.XDropTargets().Set(ctx, pairedID, xdropTargets); err != nil {
-			return beforeChild, fmt.Errorf("sync xdrop targets for paired action %d: %w", pairedID, err)
-		}
-	}
-	return nil, nil
+	return child, nil
 }
 
 func deleteAction(deps Dependencies) gin.HandlerFunc {
@@ -696,18 +653,26 @@ func deleteAction(deps Dependencies) gin.HandlerFunc {
 			errResponse(c, http.StatusBadRequest, "auto-generated on_expired actions cannot be deleted directly — delete the on_detected action instead")
 			return
 		}
-		// Delete paired on_expired child first
-		if old.PairedWith != nil {
-			if err := deps.Store.Responses().DeleteAction(c, *old.PairedWith); err != nil {
-				dbError(c, fmt.Sprintf("failed to delete paired action %d: ", *old.PairedWith), err)
-				return
+		var ids []int
+		known := false
+		if old.ActionType == store.ActionTypeXDrop {
+			if targets, err := deps.Store.XDropTargets().List(c, id); err == nil {
+				known = true
+				for _, target := range targets {
+					ids = append(ids, target.ID)
+				}
 			}
 		}
-		if err := deps.Store.Responses().DeleteAction(c, id); err != nil {
-			dbError(c, "", err)
+		before := auditAction(old, ids, known)
+		if err := deps.Store.Responses().DeleteActionSet(c, id, old.PairedWith); err != nil {
+			prefix := ""
+			if failure, ok := errors.AsType[*store.ActionSetError](err); ok && failure.Step == store.ActionChildRow && old.PairedWith != nil {
+				prefix = fmt.Sprintf("failed to delete paired action %d: ", *old.PairedWith)
+			}
+			dbError(c, prefix, err)
 			return
 		}
-		publishAfterChange(c, deps, "response_action", strconv.Itoa(id), "delete", makeDiff(old, nil))
+		publishAfterChange(c, deps, "response_action", strconv.Itoa(id), "delete", makeDiff(before, nil))
 		ok(c, gin.H{"ok": true})
 	}
 }
@@ -900,9 +865,16 @@ func setXDropTargets(deps Dependencies) gin.HandlerFunc {
 			errResponse(c, http.StatusBadRequest, err.Error())
 			return
 		}
-		if err := deps.Store.XDropTargets().Set(c, id, req.ConnectorIDs); err != nil {
+		previous, exists, err := deps.Store.XDropTargets().Replace(c, id, req.ConnectorIDs)
+		if err != nil {
 			dbError(c, "", err)
 			return
+		}
+		if exists {
+			slices.Sort(req.ConnectorIDs)
+			before := gin.H{"target_node_ids": append([]int{}, previous...)}
+			after := gin.H{"target_node_ids": append([]int{}, req.ConnectorIDs...)}
+			publishAfterChange(c, deps, "response_action", strconv.Itoa(id), "update", makeDiff(before, after))
 		}
 		ok(c, gin.H{"ok": true})
 	}

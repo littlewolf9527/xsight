@@ -212,7 +212,8 @@ export function createServer(data: Dataset = createData()): Server {
           dst_ip: a.dst_ip.split('/')[0], src_port: a.decoder_family === 'udp' ? 53 : 49152 + i,
           dst_port: a.decoder_family === 'tcp_syn' ? 53 : 443,
           protocol: a.decoder_family === 'udp' ? 17 : a.decoder_family === 'tcp_syn' ? 6 : 58,
-          tcp_flags: a.decoder_family === 'tcp_syn' ? 2 : 0, packets: 18000 + i * 2100, bytes: (18000 + i * 2100) * 600,
+          tcp_flags: a.decoder_family === 'tcp_syn' ? 2 : 0, packets: 18000 + i * 2100, sampled_packets: 180 + i * 21,
+          bytes: (18000 + i * 2100) * 600,
         })) })
       }
       if (attackPath[2] === 'mitigation-summary') return send({ executions: logs, xdrop_rules: rowsFor(data.xdrop, a),

@@ -13,7 +13,7 @@ type xdropShapeConfig struct {
 	MinSamplePackets uint64
 }
 
-var xdropShapeSettings = xdropShapeConfig{NarrowPct: 80, MinSamplePackets: 1000}
+var xdropShapeSettings = xdropShapeConfig{NarrowPct: 80, MinSamplePackets: 100}
 
 // SetXDropShapeConfig installs the validated configuration before the engine starts.
 func SetXDropShapeConfig(narrowPct int, minSamplePackets uint64) {
@@ -34,9 +34,9 @@ func SetXDropTopKConfig(pct, max int) {
 	xdropTopKSettings = xdropTopKConfig{Pct: pct, Max: max}
 }
 
-// xdropTopK uses the full filtered sample count, including port zero. A
+// xdropTopK uses the full filtered packet estimate, including port zero. A
 // single-port rule belongs exclusively to T1, even when T2 is below T1.
-func xdropTopK(rank []PortCount, samples uint64) (k, pct int) {
+func xdropTopK(rank []PortCount, estimatedPackets uint64) (k, pct int) {
 	cfg := xdropTopKSettings
 	var sum uint64
 	for i, candidate := range rank {
@@ -44,15 +44,15 @@ func xdropTopK(rank []PortCount, samples uint64) (k, pct int) {
 			break
 		}
 		sum += candidate.Packets
-		if i >= 1 && sum*100 >= uint64(cfg.Pct)*samples {
-			return i + 1, int(sum * 100 / samples)
+		if i >= 1 && sum*100 >= uint64(cfg.Pct)*estimatedPackets {
+			return i + 1, int(sum * 100 / estimatedPackets)
 		}
 	}
 	return 0, 0
 }
 
 func xdropTopKChoice(tpl, body map[string]any, fa *FlowAnalysis, decoder string) (dim string, rank []PortCount, k, pct int) {
-	if xdropTopKSettings.Max < 2 || fa == nil || fa.SamplePackets == 0 || fa.SamplePackets < xdropShapeSettings.MinSamplePackets || sharedDecoder.GetDispatchClass(decoder) != sharedDecoder.Ported {
+	if xdropTopKSettings.Max < 2 || fa == nil || fa.EstimatedPackets == 0 || fa.SamplePackets < xdropShapeSettings.MinSamplePackets || sharedDecoder.GetDispatchClass(decoder) != sharedDecoder.Ported {
 		return
 	}
 	for _, candidate := range []struct {
@@ -69,7 +69,7 @@ func xdropTopKChoice(tpl, body map[string]any, fa *FlowAnalysis, decoder string)
 		}
 		ck, cpct := 1, candidate.dominantPct
 		if !(candidate.dominantPct >= xdropShapeSettings.NarrowPct && xdropShapePortSet(body[candidate.key])) {
-			ck, cpct = xdropTopK(candidate.rank, fa.SamplePackets)
+			ck, cpct = xdropTopK(candidate.rank, fa.EstimatedPackets)
 		}
 		// Source is considered first and wins equal-sized selections.
 		if ck > 0 && (k == 0 || ck < k) {

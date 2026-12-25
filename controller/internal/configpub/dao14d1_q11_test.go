@@ -67,7 +67,7 @@ func TestDao14d1_G8(t *testing.T) {
 	marker := errors.New("MARKER-thresholds")
 	t.Run("Build", func(t *testing.T) {
 		s := &dao14d1WatchStore{thresholdError: marker}
-		cfg, err := New(s, nil, nil).buildWatchConfig(context.Background())
+		cfg, err := BuildWatchConfig(context.Background(), s)
 		if cfg != nil || !errors.Is(err, marker) || !strings.Contains(err.Error(), "load thresholds") {
 			t.Errorf("config=%+v error=%v; want nil config and wrapped threshold error", cfg, err)
 		}
@@ -79,8 +79,8 @@ func TestDao14d1_G8(t *testing.T) {
 		if !errors.Is(err, marker) || version != 0 {
 			t.Errorf("version=%d error=%v; want zero and wrapped error", version, err)
 		}
-		if s.nodeLists != 0 || s.versions != 0 || s.audits != 0 || s.pushes != 0 {
-			t.Errorf("after build failure: node lists=%d versions=%d audits=%d pushes=%d; want all zero", s.nodeLists, s.versions, s.audits, s.pushes)
+		if s.nodeLists != 0 || s.versions != 0 || s.audits != 1 || s.pushes != 0 {
+			t.Errorf("after build failure: node lists=%d versions=%d audits=%d pushes=%d, want 0, 0, 1, 0", s.nodeLists, s.versions, s.audits, s.pushes)
 		}
 	})
 
@@ -94,7 +94,7 @@ func TestDao14d1_G8(t *testing.T) {
 			if name == "Ctl_SinglePPS" {
 				s.rows = s.rows[1:]
 			}
-			cfg, err := New(s, nil, nil).buildWatchConfig(context.Background())
+			cfg, err := BuildWatchConfig(context.Background(), s)
 			if err != nil {
 				t.Fatal(err)
 			}

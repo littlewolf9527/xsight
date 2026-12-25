@@ -16,7 +16,8 @@ import (
 
 func d3bRestoreTopK(t *testing.T) {
 	t.Helper()
-	t.Cleanup(func() { SetXDropTopKConfig(80, 8); SetXDropShapeConfig(80, 1000) })
+	d3aRestoreShapeConfig(t)
+	t.Cleanup(func() { SetXDropTopKConfig(80, 8) })
 }
 
 // ---------------------------------------------------------------- N01 排名（全量过滤后、非 0、包数降序端口升序、前 8）
@@ -90,7 +91,7 @@ func d3bShapeBodies(t *testing.T, tplJSON string, body map[string]any, fa *FlowA
 }
 
 func d3bFA(dstRank, srcRank []PortCount, dstPct, srcPct, ipPct int, samples uint64) *FlowAnalysis {
-	fa := &FlowAnalysis{TopSrcIPs: []string{"192.0.2.10"}, TopSrcIPPct: ipPct, UniqueSrcIPs: 10, SamplePackets: samples,
+	fa := &FlowAnalysis{TopSrcIPs: []string{"192.0.2.10"}, TopSrcIPPct: ipPct, UniqueSrcIPs: 10, SamplePackets: samples, EstimatedPackets: samples,
 		DominantDstPortPct: dstPct, DominantSrcPortPct: srcPct, DstPortRank: dstRank, SrcPortRank: srcRank}
 	if len(dstRank) > 0 {
 		fa.DominantDstPort = dstRank[0].Port
@@ -188,6 +189,10 @@ func TestD3B_N02_ShapeBodies(t *testing.T) {
 			{"fa_nil", nil},
 		} {
 			t.Run(c.name, func(t *testing.T) {
+				if c.name == "low_sample" {
+					d3aRestoreShapeConfig(t)
+					SetXDropShapeConfig(80, 1000)
+				}
 				body := d3aBody(c.fa, "udp")
 				if c.fa != nil && c.fa.DominantDstPort == 0 {
 					body["dst_port"] = float64(53)
@@ -205,8 +210,8 @@ func TestD3B_N02_ShapeBodies(t *testing.T) {
 	})
 	// SamplePackets = 0 with N = 0: the old path, no division by zero.
 	t.Run("zero_samples_no_divide", func(t *testing.T) {
+		d3aRestoreShapeConfig(t)
 		SetXDropShapeConfig(80, 0)
-		defer SetXDropShapeConfig(80, 1000)
 		fa := d3bFA(dst404020, spread, 0, 0, 0, 0)
 		bodies, hints, items, _ := d3bShapeBodies(t, d3aWebTpl, d3aBody(fa, "udp"), fa, a, false, d3aPPS(50000))
 		if len(bodies) != 1 || items != nil {

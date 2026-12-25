@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"sort"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/littlewolf9527/xsight/controller/internal/store"
 	"github.com/littlewolf9527/xsight/controller/internal/store/storetest"
 )
@@ -173,6 +175,7 @@ func NewMockStore() *MockStore {
 		bgpConnRepo:       bgpRepo,
 	}
 	respRepo.store = ms
+	ms.xdropTargets.responses = respRepo
 	atkRepo.responses = respRepo
 	// Fixed lock order: announcement lock, then attack lock inside Get.
 	ms.bgpAnnouncements.liveAttack = func(id int) bool {
@@ -388,13 +391,63 @@ func (r *mockResponseRepo) UpdateAction(_ context.Context, a *store.ResponseActi
 func (r *mockResponseRepo) DeleteAction(_ context.Context, id int) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.actions = slices.DeleteFunc(r.actions, func(a store.ResponseAction) bool { return a.ID == id })
 	for i := range r.actions {
-		if r.actions[i].ID == id {
-			r.actions = append(r.actions[:i], r.actions[i+1:]...)
-			return nil
+		if pair := r.actions[i].PairedWith; pair != nil && *pair == id {
+			r.actions[i].PairedWith = nil
 		}
 	}
-	return nil // idempotent delete
+	if r.store != nil {
+		r.store.xdropTargets.deleteByAction(id)
+		r.store.preconditions.deleteByAction(id)
+		r.store.actionsLog.clearActionIDs(map[int]bool{id: true})
+	}
+	return nil
+}
+
+func (r *mockResponseRepo) withActionSet(write func(*MockStore) error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	targets := r.store.xdropTargets
+	targets.mu.Lock()
+	defer targets.mu.Unlock()
+	tx := NewMockStore()
+	tx.responses.actions = slices.Clone(r.actions)
+	tx.responses.nextID = r.nextID
+	tx.xdropTargets.targets = maps.Clone(targets.targets)
+	err := write(tx)
+	r.nextID = tx.responses.nextID
+	if err != nil {
+		return err
+	}
+	for _, old := range r.actions {
+		if !slices.ContainsFunc(tx.responses.actions, func(row store.ResponseAction) bool { return row.ID == old.ID }) {
+			r.store.preconditions.deleteByAction(old.ID)
+			r.store.actionsLog.clearActionIDs(map[int]bool{old.ID: true})
+		}
+	}
+	r.actions, targets.targets = tx.responses.actions, tx.xdropTargets.targets
+	return nil
+}
+
+func (r *mockResponseRepo) CreateActionSet(ctx context.Context, parent, child *store.ResponseAction, ids []int) (int, error) {
+	var id int
+	err := r.withActionSet(func(tx *MockStore) error {
+		var err error
+		id, err = storetest.CreateActionSet(ctx, tx.responses, tx.xdropTargets, parent, child, ids)
+		return err
+	})
+	return id, err
+}
+func (r *mockResponseRepo) UpdateActionSet(ctx context.Context, parent, child *store.ResponseAction, ids []int) error {
+	return r.withActionSet(func(tx *MockStore) error {
+		return storetest.UpdateActionSet(ctx, tx.responses, tx.xdropTargets, parent, child, ids)
+	})
+}
+func (r *mockResponseRepo) DeleteActionSet(ctx context.Context, id int, pairedID *int) error {
+	return r.withActionSet(func(tx *MockStore) error {
+		return storetest.DeleteActionSet(ctx, tx.responses, id, pairedID)
+	})
 }
 
 func (r *mockResponseRepo) SetPairedWith(_ context.Context, actionID int, pairedID *int) error {
@@ -762,6 +815,7 @@ func (r *mockActionExecLogRepo) AllTargetsDone(_ context.Context, attackID, acti
 // ─────────────────────────── mockXDropTargetRepo ───────────────────────────
 
 type mockXDropTargetRepo struct {
+	responses  *mockResponseRepo
 	mu         sync.Mutex
 	targets    map[int][]int // actionID → connectorIDs
 	connectors *mockXDropConnectorRepo
@@ -770,6 +824,26 @@ type mockXDropTargetRepo struct {
 func (r *mockXDropTargetRepo) Set(_ context.Context, actionID int, connectorIDs []int) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.setLocked(actionID, connectorIDs)
+}
+
+func (r *mockXDropTargetRepo) Replace(_ context.Context, id int, ids []int) ([]int, bool, error) {
+	r.responses.mu.Lock()
+	defer r.responses.mu.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !slices.ContainsFunc(r.responses.actions, func(a store.ResponseAction) bool { return a.ID == id }) {
+		if len(ids) != 0 {
+			return nil, false, &pgconn.PgError{Code: "23503"}
+		}
+		return nil, false, nil
+	}
+	old := slices.Clone(r.targets[id])
+	slices.Sort(old)
+	return old, true, r.setLocked(id, ids)
+}
+
+func (r *mockXDropTargetRepo) setLocked(actionID int, connectorIDs []int) error {
 	seen := make(map[int]bool, len(connectorIDs))
 	for _, id := range connectorIDs {
 		if seen[id] {

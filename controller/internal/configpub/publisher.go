@@ -49,15 +49,30 @@ func (p *Publisher) Publish(ctx context.Context, auditUserID *int, entityType, e
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	writeAudit := func(version *int64) {
+		if err := p.store.AuditLog().Create(ctx, &store.AuditLog{
+			UserID:          auditUserID,
+			EntityType:      entityType,
+			EntityID:        entityID,
+			Action:          action,
+			Diff:            diff,
+			DeliveryVersion: version,
+		}); err != nil {
+			log.Printf("configpub: audit log: %v", err)
+		}
+	}
+
 	// Build WatchConfig from current DB state
-	watchConfig, err := p.buildWatchConfig(ctx)
+	watchConfig, err := BuildWatchConfig(ctx, p.store)
 	if err != nil {
+		writeAudit(nil)
 		return 0, fmt.Errorf("build watch config: %w", err)
 	}
 
 	// Compute a single global delivery_version: max(all nodes' current) + 1
 	nodes, err := p.store.Nodes().List(ctx)
 	if err != nil {
+		writeAudit(nil)
 		return 0, fmt.Errorf("list nodes: %w", err)
 	}
 
@@ -79,17 +94,7 @@ func (p *Publisher) Publish(ctx context.Context, auditUserID *int, entityType, e
 		}
 	}
 
-	// Write audit log
-	if err := p.store.AuditLog().Create(ctx, &store.AuditLog{
-		UserID:          auditUserID,
-		EntityType:      entityType,
-		EntityID:        entityID,
-		Action:          action,
-		Diff:            diff,
-		DeliveryVersion: &newVersion,
-	}); err != nil {
-		log.Printf("configpub: audit log: %v", err)
-	}
+	writeAudit(&newVersion)
 
 	// Push to all connected Nodes (per-node config includes flow_listeners scoped to that node)
 	connectedIDs := p.connectedNodes()
@@ -105,7 +110,7 @@ func (p *Publisher) Publish(ctx context.Context, auditUserID *int, entityType, e
 		// Clone base config + append per-node flow config (only for flow nodes)
 		nodeConfig := cloneWatchConfig(watchConfig)
 		if nodeModes[nodeID] == "flow" {
-			if err := p.appendFlowConfig(ctx, nodeConfig, nodeID); err != nil {
+			if err := AppendFlowConfig(ctx, p.store, nodeConfig, nodeID); err != nil {
 				log.Printf("configpub: flow config for %s failed, skipping push: %v", nodeID, err)
 				continue
 			}
@@ -178,8 +183,9 @@ func cloneWatchConfig(wc *pb.WatchConfig) *pb.WatchConfig {
 	}
 }
 
-func (p *Publisher) buildWatchConfig(ctx context.Context) (*pb.WatchConfig, error) {
-	prefixes, err := p.store.Prefixes().List(ctx)
+// BuildWatchConfig builds the node-independent part of a watch configuration.
+func BuildWatchConfig(ctx context.Context, db store.Store) (*pb.WatchConfig, error) {
+	prefixes, err := db.Prefixes().List(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -197,6 +203,7 @@ func (p *Publisher) buildWatchConfig(ctx context.Context) (*pb.WatchConfig, erro
 		}
 		_, ipnet, err := net.ParseCIDR(pf.Prefix)
 		if err != nil {
+			log.Printf("configpub: skip bad prefix %q: %v", pf.Prefix, err)
 			continue
 		}
 		ones, _ := ipnet.Mask.Size()
@@ -210,7 +217,7 @@ func (p *Publisher) buildWatchConfig(ctx context.Context) (*pb.WatchConfig, erro
 	// Load aggregated hard thresholds: find the lowest per-IP pps/bps threshold
 	// across all templates and per-prefix overrides. This gives the Node a
 	// sensible CriticalEvent trigger without needing per-prefix granularity.
-	allThresholds, err := p.store.Thresholds().List(ctx)
+	allThresholds, err := db.Thresholds().List(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("load thresholds: %w", err)
 	}
@@ -242,10 +249,9 @@ func (p *Publisher) buildWatchConfig(ctx context.Context) (*pb.WatchConfig, erro
 	}, nil
 }
 
-// appendFlowConfig adds per-node flow listener/source config to a WatchConfig.
-// Returns error if DB read fails (caller should treat as push failure, not silently degrade).
-func (p *Publisher) appendFlowConfig(ctx context.Context, wc *pb.WatchConfig, nodeID string) error {
-	listeners, err := p.store.FlowListeners().List(ctx, nodeID)
+// AppendFlowConfig keeps previously appended listeners if a later read fails.
+func AppendFlowConfig(ctx context.Context, db store.Store, wc *pb.WatchConfig, nodeID string) error {
+	listeners, err := db.FlowListeners().List(ctx, nodeID)
 	if err != nil {
 		return fmt.Errorf("load flow_listeners for %s: %w", nodeID, err)
 	}
@@ -258,7 +264,7 @@ func (p *Publisher) appendFlowConfig(ctx context.Context, wc *pb.WatchConfig, no
 			ProtocolMode:  l.ProtocolMode,
 			Enabled:       l.Enabled,
 		}
-		sources, err := p.store.FlowSources().List(ctx, l.ID)
+		sources, err := db.FlowSources().List(ctx, l.ID)
 		if err != nil {
 			return fmt.Errorf("load flow_sources for listener %d: %w", l.ID, err)
 		}

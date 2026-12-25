@@ -318,14 +318,16 @@ describe('G-detail mitigation, logs and samples', () => {
     intercept()
     pending.resolve(response(200, { flows: [
       { time: '2026-10-28T11:59:00Z', protocol: 6, src_ip: 'a', dst_ip: 'b', src_port: 1, dst_port: 2,
-        tcp_flags: 18, packets: 3, bytes: 1024 },
+        tcp_flags: 18, packets: 3000, sampled_packets: 3, bytes: 1024 },
       { time: '2026-10-28T11:59:01Z', protocol: 17, src_ip: 'c', dst_ip: 'b', src_port: 3, dst_port: 2,
-        tcp_flags: 0, packets: 1, bytes: 4096 },
+        tcp_flags: 0, packets: 1000, sampled_packets: null, bytes: 4096 },
     ], expired: false, window: 'last_1h' }))
     await flushPromises()
     const s = w.findComponent(Samples)
     expect(s.text()).toContain('75.0%'); expect(s.text()).toContain('进行中且超过 1 小时的攻击只取最近 1 小时')
     expect(s.text()).toContain('SYN ACK'); expect(s.text()).toContain('1.0 K')
+    const cells = s.findAll('table').at(-1)!.findAll('tbody tr').map(r => r.findAll('td').map(n => n.text()))
+    expect(cells.map(r => r.slice(5, 7))).toEqual([['3,000', '3'], ['1,000', '—']])
     const header = s.findAll('th').find(n => n.text() === '字节数')!
     await header.trigger('click'); await header.trigger('click')
     expect(header.attributes('aria-sort')).toBe('descending')

@@ -30,6 +30,22 @@ func dao13cParse(t *testing.T, path string) *ast.File {
 	return tree
 }
 
+func actionSources(t *testing.T, dir string) *ast.File {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	dao5bCheck(t, err)
+	all := &ast.File{Name: ast.NewIdent("action")}
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ParseComments)
+		dao5bCheck(t, err)
+		all.Decls = append(all.Decls, file.Decls...)
+	}
+	return all
+}
+
 func dao13cCallName(c *ast.CallExpr) string {
 	switch f := c.Fun.(type) {
 	case *ast.Ident:
@@ -107,16 +123,20 @@ func TestDao13c_G2_AST(t *testing.T) {
 	})
 	t.Run("AllFourCompensationsUseRetryLiteral", func(t *testing.T) {
 		total, protected := 0, 0
-		for _, path := range []string{"controller/internal/action/bgp.go", "controller/internal/action/engine.go"} {
-			tree := dao13cParse(t, path)
-			before := total
-			ast.Inspect(tree, func(n ast.Node) bool {
+		tree := actionSources(t, filepath.Join(dao13cSourceRoot(t), "controller/internal/action"))
+		announce := 0
+		for _, decl := range tree.Decls {
+			fn, isFunc := decl.(*ast.FuncDecl)
+			ast.Inspect(decl, func(n ast.Node) bool {
 				c, ok := n.(*ast.CallExpr)
 				if !ok {
 					return true
 				}
 				if dao13cCallName(c) == "MarkFailedAnnounce" {
 					total++
+					if isFunc && fn.Name.Name == "bgpAnnounce" {
+						announce++
+					}
 				}
 				if dao13cCallName(c) == "retryBGPStateWrite" && len(c.Args) == 1 {
 					if literal, ok := c.Args[0].(*ast.FuncLit); ok {
@@ -135,12 +155,8 @@ func TestDao13c_G2_AST(t *testing.T) {
 				}
 				return true
 			})
-			want := 0
-			if strings.HasSuffix(path, "/bgp.go") {
-				want = 1
-			}
-			dao11jWant(t, "G2.B.FileCompensations."+path, total-before, want)
 		}
+		dao11jWant(t, "G2.B.AnnounceCompensations", announce, 1)
 		dao11jWant(t, "G2.B.TotalCompensations", total, 1)
 		dao11jWant(t, "G2.B.RetryProtectedCompensations", protected, 1)
 	})

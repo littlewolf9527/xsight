@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 
+	"github.com/littlewolf9527/xsight/controller/internal/configpub"
 	"github.com/littlewolf9527/xsight/controller/internal/metrics"
 	pb "github.com/littlewolf9527/xsight/controller/internal/pb"
 	"github.com/littlewolf9527/xsight/controller/internal/store"
@@ -108,7 +109,7 @@ func (h *GRPCHandler) Handshake(ctx context.Context, req *pb.NodeHandshake) (*pb
 		return &pb.HandshakeResponse{Accepted: false, RejectReason: "node disabled"}, nil
 	}
 
-	watchConfig, err := h.buildWatchConfig(ctx)
+	watchConfig, err := configpub.BuildWatchConfig(ctx, h.store)
 	if err != nil {
 		log.Printf("grpc: handshake build watch config: %v", err)
 		return &pb.HandshakeResponse{Accepted: false, RejectReason: fmt.Sprintf("internal error: %v", err)}, nil
@@ -123,9 +124,12 @@ func (h *GRPCHandler) Handshake(ctx context.Context, req *pb.NodeHandshake) (*pb
 	}
 	// Append per-node flow config (only for flow-mode nodes)
 	if mode == "flow" {
-		if err := h.appendFlowConfig(ctx, watchConfig, req.NodeId); err != nil {
+		if err := configpub.AppendFlowConfig(ctx, h.store, watchConfig, req.NodeId); err != nil {
 			log.Printf("grpc: handshake flow config for %s failed: %v", req.NodeId, err)
-			// Continue with handshake but without flow config — node will retry on next connect
+			if ctx.Err() != nil {
+				return nil, status.FromContextError(ctx.Err()).Err()
+			}
+			return &pb.HandshakeResponse{Accepted: false, RejectReason: fmt.Sprintf("internal error: %v", err)}, nil
 		}
 	}
 
@@ -164,106 +168,6 @@ func (h *GRPCHandler) Handshake(ctx context.Context, req *pb.NodeHandshake) (*pb
 		WatchConfig:            watchConfig,
 		DeliveryVersionCurrent: uint64(version),
 	}, nil
-}
-
-func (h *GRPCHandler) buildWatchConfig(ctx context.Context) (*pb.WatchConfig, error) {
-	prefixes, err := h.store.Prefixes().List(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	var wp []*pb.WatchPrefix
-	for _, p := range prefixes {
-		if !p.Enabled {
-			continue
-		}
-		// 0.0.0.0/0 is a virtual global prefix — do NOT push to BPF trie.
-		if p.Prefix == "0.0.0.0/0" || p.Prefix == "::/0" {
-			continue
-		}
-		_, ipnet, err := net.ParseCIDR(p.Prefix)
-		if err != nil {
-			log.Printf("grpc: skip bad prefix %q: %v", p.Prefix, err)
-			continue
-		}
-		ones, _ := ipnet.Mask.Size()
-		wp = append(wp, &pb.WatchPrefix{
-			Prefix:    ipnet.IP,
-			PrefixLen: uint32(ones),
-			Name:      p.Name,
-		})
-	}
-
-	// Load aggregated hard thresholds from DB: lowest per-IP pps/bps
-	allThresholds, err := h.store.Thresholds().List(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("load thresholds: %w", err)
-	}
-	var minPPS, minBPS int64
-	for _, th := range allThresholds {
-		if !th.Enabled || th.Comparison != "over" || th.Domain != "internal_ip" {
-			continue
-		}
-		if th.Unit == "pps" && th.Value > 0 && (minPPS == 0 || th.Value < minPPS) {
-			minPPS = th.Value
-		}
-		if th.Unit == "bps" && th.Value > 0 && (minBPS == 0 || th.Value < minBPS) {
-			minBPS = th.Value
-		}
-	}
-	if minPPS == 0 {
-		minPPS = 1_000_000
-	}
-	if minBPS == 0 {
-		minBPS = 10_000_000_000
-	}
-
-	return &pb.WatchConfig{
-		Prefixes: wp,
-		HardThresholds: &pb.HardThresholds{
-			Pps: uint64(minPPS),
-			Bps: uint64(minBPS),
-		},
-	}, nil
-}
-
-// appendFlowConfig adds per-node flow listener/source config to a WatchConfig.
-// Returns error if DB read fails.
-func (h *GRPCHandler) appendFlowConfig(ctx context.Context, wc *pb.WatchConfig, nodeID string) error {
-	listeners, err := h.store.FlowListeners().List(ctx, nodeID)
-	if err != nil {
-		return fmt.Errorf("load flow_listeners for %s: %w", nodeID, err)
-	}
-	for _, l := range listeners {
-		if !l.Enabled {
-			continue
-		}
-		flc := &pb.FlowListenerConfig{
-			ListenAddress: l.ListenAddress,
-			ProtocolMode:  l.ProtocolMode,
-			Enabled:       l.Enabled,
-		}
-		sources, err := h.store.FlowSources().List(ctx, l.ID)
-		if err != nil {
-			return fmt.Errorf("load flow_sources for listener %d: %w", l.ID, err)
-		}
-		for _, s := range sources {
-			if !s.Enabled {
-				continue
-			}
-			flc.Sources = append(flc.Sources, &pb.FlowSourceConfig{
-				DeviceIp:     s.DeviceIP,
-				SenderIp:     s.SenderIP,
-				VerifySender: s.VerifySender,
-				SampleMode:   s.SampleMode,
-				SampleRate:   int32(s.SampleRate),
-				Name:         s.Name,
-				Enabled:      s.Enabled,
-			})
-		}
-		wc.FlowListeners = append(wc.FlowListeners, flc)
-	}
-	return nil
 }
 
 // --- 1.3 StatsStream ---

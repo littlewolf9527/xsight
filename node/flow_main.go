@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -32,47 +33,6 @@ func runFlowMode(cfg *config.Config) {
 
 	// Listener manager — tracks running listeners, handles dynamic start/stop
 	var activeListeners []*flow.Listener
-
-	// applyConfig callback — called by reporter on handshake + ConfigPush
-	applyConfig := func(wc *pb.WatchConfig, deliveryVersion uint64) error {
-		// Rebuild prefix trie from watch_prefixes
-		var cidrs []string
-		var snapPrefixes []config.SnapshotPrefix
-		for _, wp := range wc.GetPrefixes() {
-			cidr := fmt.Sprintf("%s/%d", prefixBytesToIP(wp.Prefix), wp.PrefixLen)
-			cidrs = append(cidrs, cidr)
-			snapPrefixes = append(snapPrefixes, config.SnapshotPrefix{
-				Prefix: cidr,
-				Name:   wp.Name,
-			})
-		}
-		trie.Rebuild(cidrs)
-		log.Printf("flow: prefix trie rebuilt with %d prefixes", trie.Count())
-
-		// Apply flow listener/source config — only restart if flow config changed
-		// (avoids destroying template cache on unrelated prefix/threshold changes)
-		newFlowCfg := wc.GetFlowListeners()
-		if flowConfigChanged(newFlowCfg, activeListeners) {
-			applyFlowListeners(newFlowCfg, aggregator, &activeListeners)
-		} else {
-			// Only source tables may need refresh — update without restarting listeners
-			updateSourceTables(newFlowCfg, activeListeners)
-		}
-
-		// Save snapshot (including flow listeners/sources for cold restart recovery)
-		snap := &config.Snapshot{
-			WatchPrefixes:          snapPrefixes,
-			FlowListeners:          snapshotFlowListeners(newFlowCfg),
-			DeliveryVersionApplied: deliveryVersion,
-		}
-		if ht := wc.GetHardThresholds(); ht != nil {
-			snap.HardThresholds = config.SnapshotThresholds{PPS: ht.Pps, BPS: ht.Bps}
-		}
-		if err := config.SaveSnapshot(cfg.NodeID, snap); err != nil {
-			log.Printf("flow: snapshot save error: %v", err)
-		}
-		return nil
-	}
 
 	// Load snapshot for initial prefix trie + flow listeners
 	var initialDeliveryVersion uint64
@@ -106,7 +66,7 @@ func runFlowMode(cfg *config.Config) {
 		AgentVersion:   "3.0.0",
 		UpstreamRate:   1,
 		Mode:           "flow",
-	}, flowReports, applyConfig)
+	}, flowReports, newFlowApplyConfig(cfg, trie, aggregator, &activeListeners))
 	rpt.SetDeliveryVersion(initialDeliveryVersion)
 	rpt.SetHeartbeat(func() *pb.StatsReport { return aggregator.Heartbeat(cfg.NodeID, "flow", 1) })
 
@@ -158,6 +118,40 @@ func runFlowMode(cfg *config.Config) {
 	watchdog.Stopping()
 	close(watchdogDone)
 	cancel()
+}
+
+func newFlowApplyConfig(cfg *config.Config, trie *flow.PrefixTrie, aggregator *flow.FlowAggregator, active *[]*flow.Listener) reporter.ApplyConfigFunc {
+	return func(wc *pb.WatchConfig, deliveryVersion uint64) error {
+		var cidrs []string
+		var snapPrefixes []config.SnapshotPrefix
+		for _, wp := range wc.GetPrefixes() {
+			cidr := fmt.Sprintf("%s/%d", prefixBytesToIP(wp.Prefix), wp.PrefixLen)
+			cidrs = append(cidrs, cidr)
+			snapPrefixes = append(snapPrefixes, config.SnapshotPrefix{
+				Prefix: cidr,
+				Name:   wp.Name,
+			})
+		}
+		trie.Rebuild(cidrs)
+		log.Printf("flow: prefix trie rebuilt with %d prefixes", trie.Count())
+
+		newFlowCfg := wc.GetFlowListeners()
+		listenerErr := applyFlowListeners(newFlowCfg, aggregator, active)
+
+		// Persist the requested listeners so a cold start can retry failed binds.
+		snap := &config.Snapshot{
+			WatchPrefixes:          snapPrefixes,
+			FlowListeners:          snapshotFlowListeners(newFlowCfg),
+			DeliveryVersionApplied: deliveryVersion,
+		}
+		if ht := wc.GetHardThresholds(); ht != nil {
+			snap.HardThresholds = config.SnapshotThresholds{PPS: ht.Pps, BPS: ht.Bps}
+		}
+		if err := config.SaveSnapshot(cfg.NodeID, snap); err != nil {
+			log.Printf("flow: snapshot save error: %v", err)
+		}
+		return listenerErr
+	}
 }
 
 func snapshotFlowListeners(listeners []*pb.FlowListenerConfig) []config.SnapshotFlowListener {
@@ -212,97 +206,57 @@ func restoreFlowListeners(listeners []config.SnapshotFlowListener) []*pb.FlowLis
 	return pbListeners
 }
 
-// flowConfigChanged checks if the listener structure (addresses/protocols) changed.
-// Source-only changes return false (handled by updateSourceTables without restart).
-func flowConfigChanged(newCfg []*pb.FlowListenerConfig, active []*flow.Listener) bool {
-	// Build map of current active listeners: addr → protocol_mode
-	activeMap := make(map[string]string, len(active))
-	for _, l := range active {
-		activeMap[l.ListenAddr] = l.ProtocolMode
-	}
-	// Count enabled new listeners
-	enabledCount := 0
-	for _, lc := range newCfg {
-		if !lc.Enabled {
+func flowSources(sources []*pb.FlowSourceConfig) []flow.SourceConfig {
+	var enabled []flow.SourceConfig
+	for _, sc := range sources {
+		if !sc.Enabled {
 			continue
 		}
-		enabledCount++
-		oldMode, exists := activeMap[lc.ListenAddress]
-		if !exists {
-			return true // new listener address
-		}
-		if oldMode != lc.ProtocolMode {
-			return true // protocol_mode changed → must restart
-		}
+		enabled = append(enabled, flow.SourceConfig{
+			Name:         sc.Name,
+			DeviceIP:     sc.DeviceIp,
+			SenderIP:     sc.SenderIp,
+			VerifySender: sc.VerifySender,
+			SampleMode:   sc.SampleMode,
+			SampleRate:   int(sc.SampleRate),
+			Enabled:      sc.Enabled,
+		})
 	}
-	if enabledCount != len(active) {
-		return true // listener count changed
-	}
-	return false
+	return enabled
 }
 
-// updateSourceTables refreshes source filter tables on existing listeners without restarting them.
-// Preserves template cache and UDP socket.
-func updateSourceTables(newCfg []*pb.FlowListenerConfig, active []*flow.Listener) {
-	addrToListener := make(map[string]*flow.Listener, len(active))
-	for _, l := range active {
-		addrToListener[l.ListenAddr] = l
+func applyFlowListeners(listeners []*pb.FlowListenerConfig, aggregator *flow.FlowAggregator, active *[]*flow.Listener) error {
+	type listenerKey struct{ address, mode string }
+	wanted := make(map[listenerKey]bool, len(listeners))
+	for _, lc := range listeners {
+		if lc.Enabled {
+			wanted[listenerKey{lc.ListenAddress, lc.ProtocolMode}] = true
+		}
 	}
-	for _, lc := range newCfg {
-		if !lc.Enabled {
-			continue
-		}
-		l, ok := addrToListener[lc.ListenAddress]
-		if !ok {
-			continue
-		}
-		var sources []flow.SourceConfig
-		for _, sc := range lc.Sources {
-			if !sc.Enabled {
-				continue
-			}
-			sources = append(sources, flow.SourceConfig{
-				Name:         sc.Name,
-				DeviceIP:     sc.DeviceIp,
-				SenderIP:     sc.SenderIp,
-				VerifySender: sc.VerifySender,
-				SampleMode:   sc.SampleMode,
-				SampleRate:   int(sc.SampleRate),
-				Enabled:      sc.Enabled,
-			})
-		}
-		l.UpdateSources(sources)
-	}
-}
-
-// applyFlowListeners reconciles running listeners with the new config from Controller.
-// Only called when listener structure actually changed (new/removed listeners).
-func applyFlowListeners(listeners []*pb.FlowListenerConfig, aggregator *flow.FlowAggregator, active *[]*flow.Listener) {
-	// Stop all existing listeners (simple reconciliation — full diff-based update in future)
+	kept := make(map[listenerKey]*flow.Listener, len(*active))
 	for _, l := range *active {
-		l.Stop()
+		key := listenerKey{l.ListenAddr, l.ProtocolMode}
+		if wanted[key] && kept[key] == nil {
+			kept[key] = l
+		} else {
+			l.Stop()
+		}
 	}
-	*active = nil
 
-	var newActive []*flow.Listener
+	// The aggregator may still be reading the previous slice.
+	newActive := make([]*flow.Listener, 0, len(wanted))
+	var failures []error
 	for _, lc := range listeners {
 		if !lc.Enabled {
 			continue
 		}
-		var sources []flow.SourceConfig
-		for _, sc := range lc.Sources {
-			if !sc.Enabled {
-				continue
-			}
-			sources = append(sources, flow.SourceConfig{
-				Name:         sc.Name,
-				DeviceIP:     sc.DeviceIp,
-				SenderIP:     sc.SenderIp,
-				VerifySender: sc.VerifySender,
-				SampleMode:   sc.SampleMode,
-				SampleRate:   int(sc.SampleRate),
-				Enabled:      sc.Enabled,
-			})
+		sources := flowSources(lc.Sources)
+		key := listenerKey{lc.ListenAddress, lc.ProtocolMode}
+		if l := kept[key]; l != nil {
+			delete(kept, key)
+			l.UpdateSources(sources)
+			newActive = append(newActive, l)
+			continue
 		}
 		l, err := flow.NewListener(flow.ListenerConfig{
 			ListenAddr:   lc.ListenAddress,
@@ -311,11 +265,15 @@ func applyFlowListeners(listeners []*pb.FlowListenerConfig, aggregator *flow.Flo
 			Aggregator:   aggregator,
 		})
 		if err != nil {
-			log.Printf("flow: failed to create listener %s: %v", lc.ListenAddress, err)
+			failure := fmt.Errorf("flow: failed to create listener %s: %w", lc.ListenAddress, err)
+			log.Print(failure)
+			failures = append(failures, failure)
 			continue
 		}
 		if err := l.Start(); err != nil {
-			log.Printf("flow: failed to start listener %s: %v", lc.ListenAddress, err)
+			failure := fmt.Errorf("flow: failed to start listener %s: %w", lc.ListenAddress, err)
+			log.Print(failure)
+			failures = append(failures, failure)
 			continue
 		}
 		newActive = append(newActive, l)
@@ -323,4 +281,5 @@ func applyFlowListeners(listeners []*pb.FlowListenerConfig, aggregator *flow.Flo
 	}
 	*active = newActive
 	aggregator.SetListeners(newActive)
+	return errors.Join(failures...)
 }

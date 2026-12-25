@@ -102,7 +102,7 @@ func TestDao14c1_S1(t *testing.T) {
 	dao14c1StaticCheck(t, "S1.EnabledUpdateDispatch", valid)
 }
 func TestDao14c1_S2(t *testing.T) {
-	f := dao14c1Function(t, "engine.go", "executeRecoveredBGPWithdrawByAnnouncement")
+	f := actionFunction(t, "executeRecoveredBGPWithdrawByAnnouncement")
 	if f == nil {
 		t.Fatal("DEVICE recovery function missing")
 	}
@@ -137,7 +137,7 @@ func TestDao14c1_S2(t *testing.T) {
 	dao14c1StaticCheck(t, "S2.ActiveSeparate", solo)
 }
 func TestDao14c1_S3(t *testing.T) {
-	f := dao14c1Function(t, "bgp.go", "bgpAnnounce")
+	f := actionFunction(t, "bgpAnnounce")
 	if f == nil {
 		t.Fatal("DEVICE announce function missing")
 	}
@@ -191,14 +191,14 @@ func dao14c1LockShape(f *ast.FuncDecl, lock string) bool {
 	return lp > 0 && rp > lp && !async
 }
 func TestDao14c1_S4(t *testing.T) {
-	if !dao14c1LockShape(dao14c1Function(t, "withdrawing_reconcile.go", "reconcileWithdrawing"), "tryLockAnnouncement") {
+	if !dao14c1LockShape(actionFunction(t, "reconcileWithdrawing"), "tryLockAnnouncement") {
 		t.Fatal("DEVICE lock scanner positive control failed")
 	}
-	dao14c1StaticCheck(t, "S4.LockedSynchronousSweep", dao14c1LockShape(dao14c1Function(t, "startup_cleanup.go", "sweepEnabledAnnouncement"), "LockAnnouncement"))
+	dao14c1StaticCheck(t, "S4.LockedSynchronousSweep", dao14c1LockShape(actionFunction(t, "sweepEnabledAnnouncement"), "LockAnnouncement"))
 }
 func TestDao14c1_S5(t *testing.T) {
-	f := dao14c1Function(t, "engine.go", "reconcileBGPWithdrawing")
-	start := dao14c1Function(t, "engine.go", "ReconcileOnStartup")
+	f := actionFunction(t, "reconcileBGPWithdrawing")
+	start := actionFunction(t, "ReconcileOnStartup")
 	if f == nil || start == nil {
 		t.Fatal("DEVICE startup functions missing")
 	}

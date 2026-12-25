@@ -1165,6 +1165,7 @@ var migrations = []string{
 		packets     BIGINT,
 		bytes       BIGINT
 	)`,
+	`ALTER TABLE flow_logs ADD COLUMN IF NOT EXISTS sampled_packets BIGINT`,
 	`CREATE INDEX IF NOT EXISTS idx_flow_logs_time ON flow_logs (time)`,
 	`CREATE INDEX IF NOT EXISTS idx_flow_logs_dst_ip ON flow_logs (dst_ip)`,
 	`CREATE INDEX IF NOT EXISTS idx_flow_logs_src_ip ON flow_logs (src_ip)`,

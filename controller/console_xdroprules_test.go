@@ -2,7 +2,6 @@ package main
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"os"
 	"regexp"
@@ -11,10 +10,7 @@ import (
 )
 
 func TestConsoleXDropRules(t *testing.T) {
-	file, err := parser.ParseFile(token.NewFileSet(), "internal/action/xdrop.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	file := actionSources(t, "internal/action")
 	var values []string
 	declarations := 0
 	ast.Inspect(file, func(n ast.Node) bool {

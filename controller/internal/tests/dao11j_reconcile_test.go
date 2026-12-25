@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
-	"go/parser"
-	"go/token"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -852,8 +850,7 @@ func TestDao11j_R18h_SupersededKeepsNewCancelHandle(t *testing.T) {
 // never inside the goroutine (a takeover between dispatch and goroutine start
 // would otherwise become the baseline).
 func TestDao11j_R18i_ExecutingSnapshotBeforeGo(t *testing.T) {
-	f, err := parser.ParseFile(token.NewFileSet(), "../action/engine.go", nil, 0)
-	dao5bCheck(t, err)
+	f := actionSources(t, "../action")
 	snapshots := func(n ast.Node) int {
 		count := 0
 		ast.Inspect(n, func(n ast.Node) bool {

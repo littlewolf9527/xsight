@@ -13,6 +13,7 @@ export interface Form {
   xdrop_action: string
   xdrop_fields: string[]
   xdrop_rate_limit: number
+  xdrop_payload?: Row
   target_node_ids: number[]
   shell_extra_args: string
   bgp_route_map: string
@@ -35,7 +36,10 @@ export function fill(row: Row, loaded: boolean, rows: Row[] | null): Form {
   return { id: row.id, action_type: row.action_type || 'webhook', connector_id: row.connector_id,
     priority: row.priority || 5, run_mode: row.run_mode || 'once', period_seconds: row.period_seconds || 60,
     execution: row.execution || 'automatic', xdrop_action: row.xdrop_action || 'filter_l4',
-    xdrop_fields: row.xdrop_fields || ['dst_ip'], xdrop_rate_limit: row.xdrop_rate_limit || 100000,
+    // The API returns null when a stored rule has none of the five fields; do not add one to it.
+    xdrop_fields: row.xdrop_fields || (row.xdrop_custom_payload ? [] : ['dst_ip']),
+    xdrop_rate_limit: row.xdrop_rate_limit || 100000,
+    xdrop_payload: row.xdrop_custom_payload ?? undefined,
     target_node_ids: row.target_node_ids || [], shell_extra_args: row.shell_extra_args || '',
     bgp_route_map: row.bgp_route_map || '', bgp_withdraw_delay_minutes: row.bgp_withdraw_delay_minutes || 0,
     unblock_delay_minutes: row.unblock_delay_minutes || 0, enabled: row.enabled !== false,
@@ -51,6 +55,15 @@ export function validate(f: Form): { key: string; row?: number } | undefined {
     .some(v => v == null || !String(v).trim()))
   if (index >= 0) return { key: 'responses.conditionIncomplete', row: index + 1 }
 }
+const template: Record<string, string> = { dst_ip: '{dst_ip}', src_ip: '{src_ip}',
+  dst_port: '{dominant_dst_port}', src_port: '{dominant_src_port}', protocol: '{decoder}' }
+const defaultComment = 'attack #{attack_id} {decoder}'
+// Rule fields set through the API that the form cannot show; saving must not drop them.
+export function hiddenFields(f: Form): [string, any][] {
+  return Object.entries(f.xdrop_payload ?? {}).filter(([key, value]) => key in template
+    ? f.xdrop_fields.includes(key) && value !== template[key]
+    : key === 'comment' ? value != null && value !== defaultComment : key !== 'action' && key !== 'rate_limit')
+}
 export function payload(f: Form, phase: Phase): Row {
   const p: Row = { action_type: f.action_type, connector_id: f.action_type === 'xdrop' ? null : f.connector_id,
     priority: f.priority, run_mode: f.run_mode, execution: f.execution, enabled: f.enabled,
@@ -62,12 +75,11 @@ export function payload(f: Form, phase: Phase): Row {
     p.target_node_ids = f.target_node_ids.length ? [...f.target_node_ids] : null
     if (matching(f)) {
       const cp: Row = {}
-      const map: Record<string, string> = { dst_ip: '{dst_ip}', src_ip: '{src_ip}',
-        dst_port: '{dominant_dst_port}', src_port: '{dominant_src_port}', protocol: '{decoder}' }
-      for (const key of Object.keys(map)) if (f.xdrop_fields.includes(key)) cp[key] = map[key]
+      for (const key of Object.keys(template)) if (f.xdrop_fields.includes(key)) cp[key] = template[key]
       cp.action = f.xdrop_action === 'rate_limit' ? 'rate_limit' : 'drop'
       if (f.xdrop_action === 'rate_limit') cp.rate_limit = f.xdrop_rate_limit
-      cp.comment = 'attack #{attack_id} {decoder}'
+      cp.comment = defaultComment
+      Object.assign(cp, Object.fromEntries(hiddenFields(f)))
       p.xdrop_custom_payload = cp
     }
     if (phase === 'on_detected') p.unblock_delay_minutes = matching(f) ? f.unblock_delay_minutes || 0 : 0

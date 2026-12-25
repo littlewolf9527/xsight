@@ -19,7 +19,8 @@ import (
 type FlowAnalysis struct {
 	TopSrcIPs          []string    // top-5 source IPs by packets
 	TopSrcIPPct        int         // percentage of packets from the top source IP
-	SamplePackets      uint64      // packets summed over the filtered flow samples
+	SamplePackets      uint64      // Actual samples, falling back to packets per legacy row.
+	EstimatedPackets   uint64      // Denominator for packet-weighted rankings and shares.
 	TopSrcPorts        []int       // top-5 source ports
 	TopDstPorts        []int       // top-5 destination ports
 	SrcPortRank        []PortCount // top-8 nonzero source ports for XDrop T2
@@ -43,6 +44,10 @@ type kv struct {
 	Count int64
 }
 
+// StartedAt records detection with subsecond precision, but flow logs use whole seconds.
+// Include the previous second because it can contain the samples that triggered detection.
+const flowAnalysisLookback = time.Second
+
 // analyzeFlows queries flow_logs for the attack's time window and aggregates top-N stats.
 func analyzeFlows(ctx context.Context, s store.Store, attack *store.Attack) *FlowAnalysis {
 	to := time.Now()
@@ -52,7 +57,7 @@ func analyzeFlows(ctx context.Context, s store.Store, attack *store.Attack) *Flo
 
 	filter := store.FlowLogFilter{
 		DstIP: attack.DstIP,
-		From:  attack.StartedAt,
+		From:  attack.StartedAt.Truncate(time.Second).Add(-flowAnalysisLookback),
 		To:    to,
 		Limit: 10000,
 	}
@@ -96,13 +101,21 @@ func analyzeFlows(ctx context.Context, s store.Store, attack *store.Attack) *Flo
 	srcIPMap := map[string]int64{}
 	srcPortMap := map[string]int64{}
 	dstPortMap := map[string]int64{}
-	var totalPackets int64
+	// With at most 10,000 rows, even a percentage numerator fits in int64.
+	const maxFlowPackets = 1 << 40
+	var totalPackets, samplePackets int64
 
 	for _, f := range flows {
-		srcIPMap[f.SrcIP] += f.Packets
-		srcPortMap[strconv.Itoa(f.SrcPort)] += f.Packets
-		dstPortMap[strconv.Itoa(f.DstPort)] += f.Packets
-		totalPackets += f.Packets
+		packets := min(max(f.Packets, 0), maxFlowPackets)
+		sampled := packets
+		if f.SampledPackets != nil {
+			sampled = min(max(*f.SampledPackets, 0), maxFlowPackets)
+		}
+		srcIPMap[f.SrcIP] += packets
+		srcPortMap[strconv.Itoa(f.SrcPort)] += packets
+		dstPortMap[strconv.Itoa(f.DstPort)] += packets
+		totalPackets += packets
+		samplePackets += sampled
 	}
 
 	topSrcIPs := topN(srcIPMap, 5)
@@ -110,10 +123,11 @@ func analyzeFlows(ctx context.Context, s store.Store, attack *store.Attack) *Flo
 	topDstPorts := topN(dstPortMap, 5)
 
 	a := &FlowAnalysis{
-		UniqueSrcIPs:  len(srcIPMap),
-		SamplePackets: uint64(totalPackets),
-		SrcPortRank:   xdropPortRank(srcPortMap),
-		DstPortRank:   xdropPortRank(dstPortMap),
+		UniqueSrcIPs:     len(srcIPMap),
+		SamplePackets:    uint64(samplePackets),
+		EstimatedPackets: uint64(totalPackets),
+		SrcPortRank:      xdropPortRank(srcPortMap),
+		DstPortRank:      xdropPortRank(dstPortMap),
 	}
 	if len(topSrcIPs) > 0 && totalPackets > 0 {
 		a.TopSrcIPPct = int(topSrcIPs[0].Count * 100 / totalPackets)

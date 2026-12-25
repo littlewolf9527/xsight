@@ -30,6 +30,7 @@ import (
 
 	"github.com/littlewolf9527/xsight/controller/internal/action"
 	"github.com/littlewolf9527/xsight/controller/internal/store"
+	"github.com/littlewolf9527/xsight/controller/internal/store/storetest"
 	"github.com/littlewolf9527/xsight/controller/internal/tracker"
 )
 
@@ -152,6 +153,21 @@ func (r dao12aRows) UpdateAction(c context.Context, a *store.ResponseAction) err
 		return errors.New(fault)
 	}
 	return r.ResponseRepo.UpdateAction(c, dao12aCopy(a))
+}
+
+func (r dao12aRows) CreateActionSet(ctx context.Context, parent, child *store.ResponseAction, ids []int) (int, error) {
+	var id int
+	err := r.s.responses.withActionSet(func(tx *MockStore) error {
+		var err error
+		id, err = storetest.CreateActionSet(ctx, dao12aRows{tx.responses, r.s}, dao12aTargets{tx.xdropTargets, r.s}, parent, child, ids)
+		return err
+	})
+	return id, err
+}
+func (r dao12aRows) UpdateActionSet(ctx context.Context, parent, child *store.ResponseAction, ids []int) error {
+	return r.s.responses.withActionSet(func(tx *MockStore) error {
+		return storetest.UpdateActionSet(ctx, dao12aRows{tx.responses, r.s}, dao12aTargets{tx.xdropTargets, r.s}, parent, child, ids)
+	})
 }
 
 type dao12aTargets struct {
@@ -338,22 +354,17 @@ func TestDao12a_G2(t *testing.T) {
 				case "d", "f", "h", "j":
 					fault("Set", 20, 1, "child targets write")
 				}
-				var incomplete []string
 				if cell == "f" || cell == "j" {
 					fault("UpdateAction", 20, 2, "child restore")
-					incomplete = append(incomplete, "child row")
 				}
 				if cell == "h" || cell == "j" {
 					fault("Set", 10, 2, "targets restore")
-					incomplete = append(incomplete, "parent targets")
 				}
 				if cell == "i" || cell == "l" {
 					fault("UpdateAction", 10, 2, "parent restore")
-					incomplete = append(incomplete, "parent row")
 				}
 				if cell == "m" {
 					fault("List", 10, 1, "targets read")
-					incomplete = append(incomplete, "parent targets: previous value unknown")
 				}
 				var capture bytes.Buffer
 				writer := log.Writer()
@@ -379,38 +390,17 @@ func TestDao12a_G2(t *testing.T) {
 						pt, ct = newIDs, slices.Clone(newIDs)
 					}
 				}
-				if cell == "f" || cell == "j" {
-					child = changedChild
-				}
-				if cell == "h" || cell == "j" || cell == "m" {
-					pt = newIDs
-				}
-				if cell == "i" || cell == "l" {
-					parent = changedParent
-				}
 				seq := "UpdateAction:10"
-				if cell != "a" {
+				switch cell {
+				case "e_error", "e_nil":
+					seq = ""
+				case "a":
+				case "b", "k", "l":
 					seq += " Set:10"
-					switch cell {
-					case "b", "k", "l":
-					case "e_error", "e_nil":
-						if kind == "xdrop" {
-							seq += " Set:10"
-						}
-					default:
-						seq += " UpdateAction:20"
-						if slices.Contains([]string{"d", "f", "g", "h", "j"}, cell) && kind == "xdrop" {
-							seq += " Set:20"
-							if cell != "g" {
-								seq += " UpdateAction:20"
-							}
-						}
-						if cell != "g" && cell != "m" && kind == "xdrop" {
-							seq += " Set:10"
-						}
-					}
-					if cell != "g" {
-						seq += " UpdateAction:10"
+				default:
+					seq += " Set:10 UpdateAction:20"
+					if kind == "xdrop" && slices.Contains([]string{"d", "f", "g", "h", "j"}, cell) {
+						seq += " Set:20"
 					}
 				}
 				msg := "failed to sync paired action: database error"
@@ -419,9 +409,6 @@ func TestDao12a_G2(t *testing.T) {
 					msg = "database error"
 				case "b", "k", "l":
 					msg = "set xdrop targets: database error"
-				}
-				if len(incomplete) > 0 {
-					msg += "; rollback incomplete: " + strings.Join(incomplete, "; ")
 				}
 				var response struct {
 					Error string `json:"error"`
@@ -437,7 +424,7 @@ func TestDao12a_G2(t *testing.T) {
 				dao12aCheck(t, "ChildTargets", dao12aIDs(s, 20), ct)
 				dao12aCheck(t, "Msg", response.Error, msg)
 				dao12aCheck(t, "Writes", dao12aWrites(s), seq)
-				dao12aCheck(t, "Logs", strings.Count(capture.String(), "action: rollback "), len(incomplete))
+				dao12aCheck(t, "Logs", strings.Count(capture.String(), "action: rollback "), 0)
 			})
 		}
 	}
@@ -507,6 +494,8 @@ func TestDao12a_G2o(t *testing.T) {
 	s := dao12aFixture(t, "bgp", true)
 	s.bgpConnectors.connectors = append(s.bgpConnectors.connectors, store.BGPConnector{ID: 8, Enabled: true})
 	s.faults[dao12aKey{"UpdateAction", 20, 1}] = "child write"
+	parent, child := dao12aState(s, 10), dao12aState(s, 20)
+	pt, ct := dao12aIDs(s, 10), dao12aIDs(s, 20)
 	w := putActionRaw(t, setupTransactionRouter(s), 10, map[string]any{"connector_id": 8, "priority": 9})
 	connector := 0
 	if id := dao12aState(s, 10).BGPConnectorID; id != nil {
@@ -514,7 +503,11 @@ func TestDao12a_G2o(t *testing.T) {
 	}
 	dao12aCheck(t, "Status", w.Code, 500)
 	dao12aCheck(t, "Parent", connector, 7)
-	dao12aCheck(t, "Writes", dao12aWrites(s), "UpdateAction:10 Set:10 UpdateAction:20 UpdateAction:10")
+	dao12aCheck(t, "ParentRow", dao12aState(s, 10), parent)
+	dao12aCheck(t, "ChildRow", dao12aState(s, 20), child)
+	dao12aCheck(t, "ParentTargets", dao12aIDs(s, 10), pt)
+	dao12aCheck(t, "ChildTargets", dao12aIDs(s, 20), ct)
+	dao12aCheck(t, "Writes", dao12aWrites(s), "UpdateAction:10 Set:10 UpdateAction:20")
 }
 
 // A temporary Go overlay gives this gate package-local access without exporting

@@ -129,7 +129,7 @@ action_engine:
                            # 才会真正下发 xDrop 封禁。BGP / Webhook / Shell
                            # 不受此开关影响。
   xdrop_narrow_pct: 80             # {dominant_*}/{src_ip} 字段在样本占比达到此值时保留
-  xdrop_min_sample_packets: 1000   # 收窄所需的最少采样包数（0 = 不检查）
+  xdrop_min_sample_packets: 100    # 收窄所需的最少采样包数（0 = 不检查）
   xdrop_topk_pct: 80               # 前 K 名端口规则需累计覆盖的占比
   xdrop_topk_max: 8                # 每个动作最多展开的规则数（1-8；1 = 关闭前 K 名）
 

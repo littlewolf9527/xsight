@@ -766,7 +766,11 @@ func (e *Engine) xdropFinishSchedules(schedules []store.ScheduledAction, success
 }
 
 func (e *Engine) xdropLog(k xdropRuleKey, phase, name, status, detail string, code int) {
-	entry := &store.ActionExecutionLog{AttackID: k.attack, ActionID: k.action, ActionType: store.ActionTypeXDrop, ConnectorID: &k.connector, ConnectorName: name, TriggerPhase: phase, ExternalRuleID: k.rule, Status: status, ErrorMessage: detail, ExecutedAt: time.Now()}
+	entry := newExecutionLog(k.attack, k.action, "", store.ActionTypeXDrop, phase, status)
+	entry.ConnectorID = &k.connector
+	entry.ConnectorName = name
+	entry.ExternalRuleID = k.rule
+	entry.ErrorMessage = detail
 	if code > 0 {
 		entry.StatusCode = &code
 	}
@@ -1129,7 +1133,13 @@ func (e *Engine) scheduleXDrop(ctx context.Context, sa store.ScheduledAction, ph
 	if err := e.store.XDropActiveRules().MarkDelayed(ctx, k.attack, k.action, k.connector, k.rule, int(delay/time.Minute)); err != nil {
 		log.Printf("WARN action: xdrop mark delayed: %v", err)
 	}
-	entry := &store.ActionExecutionLog{AttackID: k.attack, ActionID: k.action, ActionType: "xdrop", TriggerPhase: phase, ResponseName: response, ConnectorName: conn.Name, ConnectorID: &k.connector, ExternalRuleID: k.rule, Status: "scheduled", ErrorMessage: fmt.Sprintf("delayed unblock in %v", delay), ScheduledFor: &sa.ScheduledFor, ExecutedAt: time.Now()}
+	message := fmt.Sprintf("delayed unblock in %v", delay)
+	entry := newExecutionLog(k.attack, k.action, response, "xdrop", phase, "scheduled")
+	entry.ConnectorName = conn.Name
+	entry.ConnectorID = &k.connector
+	entry.ExternalRuleID = k.rule
+	entry.ErrorMessage = message
+	entry.ScheduledFor = &sa.ScheduledFor
 	if _, err := writeExecLog(e.store, entry); err != nil {
 		xdropStateWriteFailure("xdrop_exec_log", err)
 	}

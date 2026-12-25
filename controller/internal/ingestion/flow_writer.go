@@ -5,6 +5,7 @@ package ingestion
 import (
 	"context"
 	"log"
+	"math"
 	"net"
 	"time"
 
@@ -69,18 +70,26 @@ func (w *FlowWriter) HandleFlows(nodeID string, report *pb.StatsReport) {
 			prefix = &p
 		}
 
+		packets, bytes := f.Packets, f.BytesTotal
+		var sampledPackets *int64
+		if f.SampledPackets != 0 {
+			packets, bytes = f.EstimatedPackets, f.EstimatedBytes
+			n := int64(min(f.SampledPackets, math.MaxInt64))
+			sampledPackets = &n
+		}
 		logs = append(logs, store.FlowLog{
-			Time:     ts,
-			NodeID:   nodeID,
-			Prefix:   prefix,
-			SrcIP:    src,
-			DstIP:    dst,
-			SrcPort:  int(f.SrcPort),
-			DstPort:  int(f.DstPort),
-			Protocol: int(f.Protocol),
-			TCPFlags: int(f.TcpFlags),
-			Packets:  int64(f.Packets),
-			Bytes:    int64(f.BytesTotal),
+			Time:           ts,
+			NodeID:         nodeID,
+			Prefix:         prefix,
+			SrcIP:          src,
+			DstIP:          dst,
+			SrcPort:        int(f.SrcPort),
+			DstPort:        int(f.DstPort),
+			Protocol:       int(f.Protocol),
+			TCPFlags:       int(f.TcpFlags),
+			Packets:        int64(min(packets, math.MaxInt64)),
+			Bytes:          int64(min(bytes, math.MaxInt64)),
+			SampledPackets: sampledPackets,
 		})
 	}
 

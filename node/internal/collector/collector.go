@@ -103,6 +103,7 @@ type Report struct {
 	Truncated         bool
 	TotalActiveIPs    int
 	SampleRate        uint32
+	FlowSampleRate    uint32 // Local rate in effect before this tick's adjustment.
 	UpstreamRate      uint32 // zero falls back to the reporter's startup rate
 	Health            HealthStatus
 	TopFlows          []sampler.FlowEntry // top-N flows from flow table this tick
@@ -439,6 +440,7 @@ func (c *Collector) collect() (*Report, error) {
 			Truncated:      false,
 			TotalActiveIPs: 0,
 			SampleRate:     sampleRate,
+			FlowSampleRate: sampleRate,
 			UpstreamRate:   c.upstreamRate.Load(),
 			Health:         health,
 		}, nil
@@ -448,17 +450,7 @@ func (c *Collector) collect() (*Report, error) {
 	c.deleteIdle(false, slot, ipNow, prevIP, c.idleIP)
 	c.deleteIdle(true, slot, srcIPNow, prevSrc, c.idleSrc)
 
-	// 7. Dynamic sample rate adjustment (includes backpressure)
-	// Dynamic sample rate uses total matched PPS (inbound + outbound)
-	sampleRate := c.adjustSampleRate(gd.MatchedPkts+gd.SrcMatchedPkts, now)
-
-	// 8. Drain flow table top-N for this tick
-	var topFlows []sampler.FlowEntry
-	if c.flowTable != nil {
-		topFlows = c.flowTable.DrainTopN(100)
-	}
-
-	return &Report{
+	report := &Report{
 		Timestamp:         now,
 		Global:            gd,
 		IPDeltas:          ipDeltas,
@@ -469,11 +461,20 @@ func (c *Collector) collect() (*Report, error) {
 		SrcPrefixDeltas:   srcPrefixDeltas,
 		SrcTruncated:      srcTruncated,
 		TotalActiveSrcIPs: totalActiveSrcIPs,
-		SampleRate:        sampleRate,
-		UpstreamRate:      c.upstreamRate.Load(),
 		Health:            health,
-		TopFlows:          topFlows,
-	}, nil
+	}
+	c.collectTopFlows(report, c.adjustSampleRate)
+	report.UpstreamRate = c.upstreamRate.Load()
+	return report, nil
+}
+
+func (c *Collector) collectTopFlows(report *Report, adjust func(uint64, time.Time) uint32) {
+	// The drained flows belong to the preceding interval, even when the rate changes.
+	report.FlowSampleRate = c.appliedRate
+	report.SampleRate = adjust(report.Global.MatchedPkts+report.Global.SrcMatchedPkts, report.Timestamp)
+	if c.flowTable != nil {
+		report.TopFlows = c.flowTable.DrainTopN(100)
+	}
 }
 
 func (c *Collector) deleteIdle(src bool, slot uint32, seen, prev map[bpf.LPMKey]bpf.DstIPStats, idle map[bpf.LPMKey]uint16) {

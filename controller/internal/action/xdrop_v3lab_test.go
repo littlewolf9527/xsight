@@ -175,7 +175,7 @@ func TestXDropV3Lab(t *testing.T) {
 		s := newStore()
 		a := v3Attack(base+2, "udp", "198.51.100.192/26")
 		act := v3Action(21, v3WebPayload)
-		id := create(t, s, a, act, &FlowAnalysis{TopSrcIPs: []string{"192.0.2.10"}, TopSrcIPPct: 100, SamplePackets: 1000})
+		id := create(t, s, a, act, &FlowAnalysis{TopSrcIPs: []string{"192.0.2.10"}, TopSrcIPPct: 100, SamplePackets: 1000, EstimatedPackets: 1000})
 		status, body, err := request("GET", "/rules/"+url.PathEscape(id))
 		if err != nil || status != 200 {
 			t.Fatal("lab C3 get failed")

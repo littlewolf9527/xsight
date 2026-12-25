@@ -31,16 +31,8 @@ func executeShell(
 	fa *FlowAnalysis,
 ) (*store.ActionExecutionLog, error) {
 	skipLog := func(reason, message string) *store.ActionExecutionLog {
-		row := &store.ActionExecutionLog{
-			AttackID:     attackDBID,
-			ActionID:     action.ID,
-			ResponseName: responseName,
-			ActionType:   "shell",
-			TriggerPhase: triggerPhase,
-			Status:       "skipped",
-			ErrorMessage: message,
-			ExecutedAt:   time.Now(),
-		}
+		row := newExecutionLog(attackDBID, action.ID, responseName, "shell", triggerPhase, "skipped")
+		row.ErrorMessage = message
 		recordSkip(row, reason)
 		return row
 	}
@@ -55,17 +47,9 @@ func executeShell(
 		return skipLog(SkipReasonConnectorLookupFailed, err.Error()), err
 	}
 	if !connector.Enabled {
-		execLog := &store.ActionExecutionLog{
-			AttackID:      attackDBID,
-			ActionID:      action.ID,
-			ResponseName:  responseName,
-			ActionType:    "shell",
-			ConnectorName: connector.Name,
-			TriggerPhase:  triggerPhase,
-			Status:        "skipped",
-			ErrorMessage:  "shell connector is disabled",
-			ExecutedAt:    time.Now(),
-		}
+		execLog := newExecutionLog(attackDBID, action.ID, responseName, "shell", triggerPhase, "skipped")
+		execLog.ConnectorName = connector.Name
+		execLog.ErrorMessage = "shell connector is disabled"
 		recordSkip(execLog, SkipReasonConnectorDisabled)
 		return execLog, nil
 	}
@@ -120,16 +104,10 @@ func executeShell(
 	cmd.Stdout = outBuf
 	cmd.Stderr = outBuf
 
-	execLog := &store.ActionExecutionLog{
-		AttackID:      attackDBID,
-		ActionID:      action.ID,
-		ResponseName:  responseName,
-		ActionType:    "shell",
-		ConnectorName: connector.Name,
-		TriggerPhase:  triggerPhase,
-		RequestBody:   fmt.Sprintf("%s %s", connector.Command, strings.Join(args, " ")),
-		ExecutedAt:    time.Now(),
-	}
+	requestBody := fmt.Sprintf("%s %s", connector.Command, strings.Join(args, " "))
+	execLog := newExecutionLog(attackDBID, action.ID, responseName, "shell", triggerPhase, "")
+	execLog.ConnectorName = connector.Name
+	execLog.RequestBody = requestBody
 
 	start := time.Now()
 	deadline, _ := cmdCtx.Deadline()

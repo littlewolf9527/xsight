@@ -353,7 +353,8 @@ func TestDao13d_G2(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		bgp := dao13dFn(t, dao13dParse(t, "internal/action/bgp.go"), "bgpAnnounce")
+		action := actionSources(t, filepath.Join(dao13dRoot(t), "controller/internal/action"))
+		bgp := dao13dFn(t, action, "bgpAnnounce")
 		protected := 0
 		ast.Inspect(bgp, func(n ast.Node) bool {
 			if c, ok := n.(*ast.CallExpr); ok && dao13dName(c) == "retryBGPStateWrite" && len(c.Args) == 1 {
@@ -363,12 +364,11 @@ func TestDao13d_G2(t *testing.T) {
 			}
 			return true
 		})
-		engine := dao13dParse(t, "internal/action/engine.go")
-		engineCalls := dao13dCalls(engine, "MarkFailedAnnounce")
+		engineCalls := dao13dCalls(action, "MarkFailedAnnounce") - dao13dCalls(bgp, "MarkFailedAnnounce")
 		if total != 1 || dao13dCalls(bgp, "MarkFailedAnnounce") != 1 || protected != 1 || engineCalls != 0 {
 			t.Errorf("S7 compensation calls total=%d protected=%d engine=%d; want 1/1/0", total, protected, engineCalls)
 		}
-		retry := dao13dFn(t, engine, "retryBGPAnnounce")
+		retry := dao13dFn(t, action, "retryBGPAnnounce")
 		warnings := 0
 		ast.Inspect(retry, func(n ast.Node) bool {
 			c, ok := n.(*ast.CallExpr)

@@ -116,7 +116,7 @@ func Load(path string) (*Config, error) {
 		Action: ActionConfig{
 			Mode:                  "observe",
 			XDropNarrowPct:        80,
-			XDropMinSamplePackets: 1000,
+			XDropMinSamplePackets: 100,
 			XDropTopKPct:          80,
 			XDropTopKMax:          8,
 		},

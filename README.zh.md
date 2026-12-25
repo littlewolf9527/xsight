@@ -221,11 +221,13 @@ Node 与 Controller 之间的 gRPC 是明文，节点的 API 密钥也以明文�
 
 ### xDrop 端口字段依赖 Flow 采样
 
-xDrop 规则的端口和源 IP 字段（`{dominant_dst_port}`、`{dominant_src_port}`、`{src_ip}`）在动作执行时按攻击的 Flow 采样填写。只有采样包数不少于 `action_engine.xdrop_min_sample_packets`（缺省 1000）、且主导值占比不低于 `xdrop_narrow_pct`（缺省 80%）时，该字段才保留。否则字段被丢弃，或把排名靠前的端口拆成多条规则（最多 `xdrop_topk_max` 条，缺省 8）。`drop` 规则若最终没有任何收窄字段，会退成按攻击 pps 阈值的 `rate_limit`。因此攻击刚开始时，规则可能比模板看上去的更宽。若要等出现明确的主导端口再动作，可加前置条件，例如：
+xDrop 规则的端口和源 IP 字段（`{dominant_dst_port}`、`{dominant_src_port}`、`{src_ip}`）在动作执行时按攻击的 Flow 采样填写。只有采样包数不少于 `action_engine.xdrop_min_sample_packets`（缺省 100）、且主导值占比不低于 `xdrop_narrow_pct`（缺省 80%）时，该字段才保留。否则字段被丢弃，或把排名靠前的端口拆成多条规则（最多 `xdrop_topk_max` 条，缺省 8）。`drop` 规则若最终没有任何收窄字段，会退成按攻击 pps 阈值的 `rate_limit`。因此规则可能比模板看上去的更宽，**单次** 动作在整次攻击期间都用这条规则。若只想在有明确主导端口时才下规则，可加前置条件，例如：
 
 ```
 dominant_dst_port_pct  gte  40
 ```
+
+前置条件在攻击确认时、攻击类型升级时判断，**周期** 和 **重试直到成功** 动作还会约每 5 分钟再判断一次。不成立时不下规则，所以请另配一个不带前置条件、优先级更低的动作兜底。
 
 执行日志会以 `shape: ...` 提示记录每个决定；见 [Controller API 参考](controller/API.zh.md#创建更新动作)。
 

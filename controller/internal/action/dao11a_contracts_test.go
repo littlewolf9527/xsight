@@ -106,7 +106,7 @@ func TestDao11a_Ga_TemplateVariables(t *testing.T) {
 	for name := range SupportedTemplateVars {
 		supported["{"+name+"}"] = true
 	}
-	fn := dao11aFunction(t, "engine.go", "expandParams")
+	fn := actionFunction(t, "expandParams")
 	lit := dao11aLiteral(t, fn.Body, "pairs")
 	array, ok := lit.Type.(*ast.ArrayType)
 	if !ok || array.Len != nil {
@@ -151,7 +151,7 @@ func TestDao11a_Gb_FlowVariablePrefixes(t *testing.T) {
 }
 
 func TestDao11a_Gc_PreconditionAttributes(t *testing.T) {
-	fn := dao11aFunction(t, "engine.go", "evaluateStructuredPrecondition")
+	fn := actionFunction(t, "evaluateStructuredPrecondition")
 	attrs := map[string]bool{}
 	for _, stmt := range fn.Body.List {
 		sw, ok := stmt.(*ast.SwitchStmt)

@@ -1,0 +1,41 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: controller/go.mod
+          cache-dependency-path: '**/go.sum'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: controller/console/package-lock.json
+      # The controller embeds console/dist, so the console is built before any Go step.
+      - name: Build the console
+        working-directory: controller/console
+        run: npm ci && npm run build
+      # The node only compiles on Linux once its BPF objects have been generated.
+      - name: Generate the BPF objects
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm libbpf-dev "linux-tools-$(uname -r)"
+          bpftool btf dump file /sys/kernel/btf/vmlinux format c > node/bpf/vmlinux.h
+          test -s node/bpf/vmlinux.h
+          scripts/build-node.sh bpf
+      # Database tests need XSIGHT_TEST_ADMIN_DSN and kernel tests need root; both are skipped here
+      # and the script lists the database skip in its last lines.
+      - run: scripts/check.sh

@@ -193,7 +193,7 @@ func (a *FlowAggregator) Add(rec FlowRecord, source *Source) {
 	// Flow record table — arrival-time semantics (not spread), for top_flows / flow_logs
 	if dstPrefix != "" || srcPrefix != "" {
 		a.flowRecordTable.Add(rec.SrcIP, rec.DstIP, rec.SrcPort, rec.DstPort,
-			rec.Protocol, rec.TCPFlags, realPkts, realBytes)
+			rec.Protocol, rec.TCPFlags, realPkts, realBytes, rec.Packets)
 	}
 }
 
@@ -404,14 +404,17 @@ func (a *FlowAggregator) FlushAt(ts int64, nodeID, ifaceName string, upstreamRat
 	topFlows := a.flowRecordTable.DrainTop(100)
 	for _, f := range topFlows {
 		msg.TopFlows = append(msg.TopFlows, &pb.FlowSample{
-			SrcIp:      ipToBytes(bytesToIP(f.Key.SrcIP)),
-			DstIp:      ipToBytes(bytesToIP(f.Key.DstIP)),
-			SrcPort:    uint32(f.Key.SrcPort),
-			DstPort:    uint32(f.Key.DstPort),
-			Protocol:   uint32(f.Key.Protocol),
-			TcpFlags:   uint32(f.TCPFlags),
-			Packets:    f.Packets,
-			BytesTotal: f.Bytes,
+			SrcIp:            ipToBytes(bytesToIP(f.Key.SrcIP)),
+			DstIp:            ipToBytes(bytesToIP(f.Key.DstIP)),
+			SrcPort:          uint32(f.Key.SrcPort),
+			DstPort:          uint32(f.Key.DstPort),
+			Protocol:         uint32(f.Key.Protocol),
+			TcpFlags:         uint32(f.TCPFlags),
+			Packets:          f.Packets,
+			BytesTotal:       f.Bytes,
+			SampledPackets:   f.SampledPackets,
+			EstimatedPackets: f.Packets,
+			EstimatedBytes:   f.Bytes,
 		})
 	}
 

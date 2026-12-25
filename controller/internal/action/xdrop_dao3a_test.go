@@ -430,6 +430,8 @@ func TestD3A_S01_BoundaryE2E(t *testing.T) {
 
 func TestD3A_S02_LowSampleE2E(t *testing.T) {
 	t.Run("below_N", func(t *testing.T) {
+		d3aRestoreShapeConfig(t)
+		SetXDropShapeConfig(80, 1000)
 		m := d3aMock(t)
 		s := d3aNewStore("pps", 50000)
 		a := d3aAttack("udp", "198.51.100.7", true)
@@ -448,6 +450,8 @@ func TestD3A_S02_LowSampleE2E(t *testing.T) {
 		}
 	})
 	t.Run("fa_nil", func(t *testing.T) {
+		d3aRestoreShapeConfig(t)
+		SetXDropShapeConfig(80, 1000)
 		m := d3aMock(t)
 		s := d3aNewStore("pps", 50000)
 		a := d3aAttack("udp", "198.51.100.7", true)
@@ -503,6 +507,8 @@ func TestD3A_S03_FallbackScopeE2E(t *testing.T) {
 		{"absent_action_is_drop", "udp", "198.51.100.7", `{"dst_ip":"{dst_ip}","src_ip":"{src_ip}","protocol":"{decoder}"}`, "filter_l4", d3aLowSample, 17, "rate_limit", 1000, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			d3aRestoreShapeConfig(t)
+			SetXDropShapeConfig(80, 1000)
 			m := d3aMock(t)
 			s := d3aNewStore("pps", 1000)
 			a := d3aAttack(c.dec, c.dst, true)
@@ -813,6 +819,10 @@ func TestD3A_S05_HintsE2E(t *testing.T) {
 		{"unavailable_nil_id_below_t2", d3aSpread, 13, "pps", false, []string{"fallback rate unavailable: "}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			if c.name == "samples" {
+				d3aRestoreShapeConfig(t)
+				SetXDropShapeConfig(80, 1000)
+			}
 			m := d3aMock(t)
 			s := d3aNewStore(c.unit, 50000)
 			a := d3aAttack("udp", "198.51.100.7", c.withID)
@@ -898,6 +908,8 @@ func TestD3A_S05_RateGuardFailureCarriesHints(t *testing.T) {
 		{"rate_missing", `{"dst_ip":"{dst_ip}","src_ip":"{src_ip}","protocol":"{decoder}","action":"rate_limit"}`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			d3aRestoreShapeConfig(t)
+			SetXDropShapeConfig(80, 1000)
 			m := d3aMock(t)
 			s := d3aNewStore("pps", 1000)
 			a := d3aAttack("udp", "198.51.100.7", true)
@@ -1109,7 +1121,7 @@ func TestD3A_S08_Config(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for tag, want := range map[string]int64{"xdrop_narrow_pct": 80, "xdrop_min_sample_packets": 1000} {
+		for tag, want := range map[string]int64{"xdrop_narrow_pct": 80, "xdrop_min_sample_packets": 100} {
 			got, ok := d3aActionField(cfg, tag)
 			if !ok || got != want {
 				t.Errorf("action_engine.%s default=%d present=%v want %d", tag, got, ok, want)

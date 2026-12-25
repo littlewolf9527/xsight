@@ -457,17 +457,18 @@ type StatPoint struct {
 
 // FlowLog is a single flow log entry for the flow_logs table.
 type FlowLog struct {
-	Time     time.Time `json:"time"`
-	NodeID   string    `json:"node_id"`
-	Prefix   *string   `json:"prefix"` // CIDR, nil if unmatched
-	SrcIP    string    `json:"src_ip"`
-	DstIP    string    `json:"dst_ip"`
-	SrcPort  int       `json:"src_port"`
-	DstPort  int       `json:"dst_port"`
-	Protocol int       `json:"protocol"`
-	TCPFlags int       `json:"tcp_flags"`
-	Packets  int64     `json:"packets"`
-	Bytes    int64     `json:"bytes"`
+	Time           time.Time `json:"time"`
+	NodeID         string    `json:"node_id"`
+	Prefix         *string   `json:"prefix"` // CIDR, nil if unmatched
+	SrcIP          string    `json:"src_ip"`
+	DstIP          string    `json:"dst_ip"`
+	SrcPort        int       `json:"src_port"`
+	DstPort        int       `json:"dst_port"`
+	Protocol       int       `json:"protocol"`
+	TCPFlags       int       `json:"tcp_flags"`
+	Packets        int64     `json:"packets"`
+	Bytes          int64     `json:"bytes"`
+	SampledPackets *int64    `json:"sampled_packets"`
 }
 
 // v3.0: FlowListener represents a UDP listener for flow data collection.

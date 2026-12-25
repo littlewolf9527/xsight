@@ -149,24 +149,18 @@ func TestFlowSenderHotUpdateUDP(t *testing.T) {
 	lc.Sources[0].VerifySender = false
 	lc.Sources = append(lc.Sources, &pb.FlowSourceConfig{DeviceIp: senderOther, Enabled: true, VerifySender: true, SenderIp: senderIP})
 	cfg := []*pb.FlowListenerConfig{lc}
-	check, active := openSenderListener(t, cfg)
+	check, update := openSenderListener(t, cfg)
 	check(senderAgent, 1, 0)
 	check(senderOther, 0, 1)
 	lc.Sources[0].VerifySender = true
-	if flowConfigChanged(cfg, active) {
-		t.Fatal("changing verify_sender would restart the listener")
-	}
-	updateSourceTables(cfg, active)
+	update()
 	check(senderAgent, 0, 1)
 	lc.Sources[1].SenderIp = net.IPv6loopback.String()
-	if flowConfigChanged(cfg, active) {
-		t.Fatal("changing sender_ip would restart the listener")
-	}
-	updateSourceTables(cfg, active)
+	update()
 	check(senderOther, 1, 0)
 }
 
-func openSenderListener(t *testing.T, cfg []*pb.FlowListenerConfig) (func(string, int64, int64), []*flow.Listener) {
+func openSenderListener(t *testing.T, cfg []*pb.FlowListenerConfig) (func(string, int64, int64), func()) {
 	t.Helper()
 	local := &net.UDPAddr{IP: net.IPv6loopback}
 	reservation, err := net.ListenUDP("udp6", local)
@@ -180,11 +174,27 @@ func openSenderListener(t *testing.T, cfg []*pb.FlowListenerConfig) (func(string
 	cfg[0].ListenAddress = dst.String()
 	agg := flow.NewFlowAggregator(flow.NewPrefixTrie())
 	var active []*flow.Listener
-	applyFlowListeners(cfg, agg, &active)
+	if err := applyFlowListeners(cfg, agg, &active); err != nil {
+		t.Fatal(err)
+	}
 	if len(active) != 1 {
 		t.Fatal("expected one active listener")
 	}
-	t.Cleanup(active[0].Stop)
+	t.Cleanup(func() {
+		for _, l := range active {
+			l.Stop()
+		}
+	})
+	original := active[0]
+	update := func() {
+		t.Helper()
+		if err := applyFlowListeners(cfg, agg, &active); err != nil {
+			t.Fatal(err)
+		}
+		if len(active) != 1 || active[0] != original {
+			t.Fatal("sender change replaced the listener")
+		}
+	}
 	conn, err := net.DialUDP("udp6", local, dst)
 	if err != nil {
 		t.Fatal(err)
@@ -242,5 +252,5 @@ func openSenderListener(t *testing.T, cfg []*pb.FlowListenerConfig) (func(string
 			case <-tick.C:
 			}
 		}
-	}, active
+	}, update
 }

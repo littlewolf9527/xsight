@@ -10,7 +10,7 @@ const { t } = useI18n(), sort = ref('packets'), direction = ref<'ascending' | 'd
 const flows = computed<Row[]>(() => props.data?.flows ?? [])
 const rows = computed(() => [...flows.value].sort((a, b) => (a[sort.value] - b[sort.value])
   * (direction.value === 'ascending' ? 1 : -1)))
-const columns = computed(() => ['time', 'protocol', 'source', 'destination', 'tcpFlags', 'packets', 'bytes']
+const columns = computed(() => ['time', 'protocol', 'source', 'destination', 'tcpFlags', 'packets', 'sampledPackets', 'bytes']
   .map(key => ({ key, label: t('attacks.' + key), sortable: ['packets', 'bytes'].includes(key) })))
 </script>
 <template>
@@ -40,13 +40,14 @@ const columns = computed(() => ['time', 'protocol', 'source', 'destination', 'tc
         <template #destination="{ row }"><span class="mono">{{ row.dst_ip }}:{{ row.dst_port }}</span></template>
         <template #tcpFlags="{ row }">{{ formatTCPFlags(row.tcp_flags as number, row.protocol as number) }}</template>
         <template #packets="{ value }">{{ thousands(value as number) }}</template>
+        <template #sampledPackets="{ row }">{{ row.sampled_packets == null ? '—' : thousands(row.sampled_packets as number) }}</template>
         <template #bytes="{ value }">{{ bytes1024(value as number) }}</template>
       </XTable>
     </template>
   </div>
 </template>
 <style scoped>
-:deep(.tbl-wrap table) { min-width: 800px; }
+:deep(.tbl-wrap table) { min-width: 880px; }
 .sample-tops { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 @media (max-width: 640px) { .sample-tops { grid-template-columns: minmax(0, 1fr); } }
 </style>

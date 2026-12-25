@@ -10,13 +10,13 @@ import XNumber from '../../components/XNumber.vue'
 import XCheck from '../../components/XCheck.vue'
 import XSwitch from '../../components/XSwitch.vue'
 import XTip from '../../components/XTip.vue'
-import { attributes, operators, exampleKey, matching, saveAction, validate } from './data'
-import type { Form, Connector, Phase, Send } from './data'
+import { attributes, operators, exampleKey, hiddenFields, matching, payload, saveAction, validate } from './data'
+import type { Form, Connector, Phase, Row, Send } from './data'
 const props = defineProps<{
   modelValue: boolean; form: Form; phase: Phase; responseID: number
-  connectors: Record<string, Connector[]>; viewing?: boolean
+  connectors: Record<string, Connector[]>; failed?: Record<string, boolean>; viewing?: boolean
 }>()
-const emit = defineEmits<{ 'update:modelValue': [value: boolean]; refresh: [responseID: number] }>()
+const emit = defineEmits<{ 'update:modelValue': [value: boolean]; refresh: [responseID: number, saved?: Row] }>()
 const { t } = useI18n()
 const saving = ref(false), error = ref(''), warning = ref('')
 const disabled = computed(() => saving.value || props.viewing || !isAdmin())
@@ -30,6 +30,14 @@ const types = computed(() => options(props.phase === 'on_expired'
 const connectorOptions = computed(() => [{ value: '', label: t('responses.selectConnector') },
   ...(props.connectors[props.form.action_type] ?? []).map(c => ({ value: String(c.id),
     label: c.name + (c.enabled === false ? t('responses.disabledConnector') : '') }))])
+const targetWarning = computed(() => {
+  if (!props.failed?.xdrop) return ''
+  const ids = props.form.target_node_ids
+  return ids.length ? t('responses.targetsKept', { ids: ids.map(id => '#' + id).join(', ') })
+    : t('responses.targetsUnknown')
+})
+const hidden = computed(() => hiddenFields(props.form)
+  .map(([key, value]) => key + '=' + (typeof value === 'string' ? value : JSON.stringify(value))).join(', '))
 function toggle(key: 'xdrop_fields' | 'target_node_ids', value: any, selected: boolean) {
   const values: any[] = props.form[key]
   ;(props.form[key] as any[]) = selected ? [...values, value] : values.filter(v => v !== value)
@@ -46,7 +54,7 @@ async function save() {
   saving.value = true
   const rid = props.responseID, phase = props.phase, form = props.form
   const result = await saveAction(form, phase, rid, send)
-  emit('refresh', rid)
+  emit('refresh', rid, result.ok && form.id !== null ? { ...payload(form, phase), id: form.id } : undefined)
   if (result.ok) {
     notify(t(result.created ? 'responses.actionCreated' : 'responses.actionUpdated'))
     emit('update:modelValue', false)
@@ -71,7 +79,9 @@ async function save() {
       <label v-if="form.action_type !== 'xdrop'" class="field"><span>{{ t('responses.connector') }}</span>
         <XListbox :model-value="String(form.connector_id ?? '')" :options="connectorOptions"
           :label="t('responses.connector')" :disabled="disabled"
-          @update:model-value="form.connector_id = $event ? Number($event) : null" /></label>
+          @update:model-value="form.connector_id = $event ? Number($event) : null" />
+        <small v-if="failed?.[form.action_type]" class="warn" role="alert">{{ t('responses.connectorsFailed') }}</small>
+      </label>
       <div class="rs-grid"><label class="field"><span>{{ t('responses.priority') }}</span>
         <XNumber v-model="form.priority" :label="t('responses.priority')" :min="1" :max="10" :digits="0"
           :disabled="disabled" /></label>
@@ -94,7 +104,10 @@ async function save() {
           <span v-for="field in ['dst_ip', 'src_ip', 'dst_port', 'src_port', 'protocol']" :key="field">
             <XCheck :model-value="form.xdrop_fields.includes(field)" :label="t('responses.field_' + field)"
               :disabled="disabled" @update:model-value="toggle('xdrop_fields', field, $event)" />
-            <XTip v-if="field === 'protocol'" :text="t('responses.protocolPinnedTip')" wide /></span></div></div>
+            <XTip v-if="field === 'protocol'" :text="t('responses.protocolPinnedTip')" wide /></span></div>
+          <small v-if="hidden" class="sub">{{ t('responses.hiddenFields') }}<span class="mono">{{ hidden }}</span>
+            <button v-if="!disabled" type="button" class="btn sm ghost" @click="form.xdrop_payload = undefined">
+              {{ t('responses.clearHidden') }}</button></small></div>
         <label v-if="form.xdrop_action === 'rate_limit'" class="field"><span>{{ t('responses.rateLimitPPS') }}</span>
           <div class="toolbar"><XNumber v-model="form.xdrop_rate_limit" :label="t('responses.rateLimitPPS')"
             :min="1" :max="100000000" :digits="0" :disabled="disabled" /><span class="sub">pps</span></div></label>
@@ -103,7 +116,8 @@ async function save() {
             :model-value="form.target_node_ids.includes(node.id)" :disabled="disabled"
             :label="node.name + (node.enabled === false ? t('responses.disabledConnector') : '')"
             @update:model-value="toggle('target_node_ids', node.id, $event)" /></div>
-          <small class="sub">{{ t('responses.targetEnabledHint') }}</small></div>
+          <small v-if="targetWarning" class="warn" role="alert">{{ targetWarning }}</small>
+          <small v-else class="sub">{{ t('responses.targetEnabledHint') }}</small></div>
         <div v-if="phase === 'on_detected' && matching(form)" class="field"><span>{{ t('responses.unblockDelay') }}
           <XTip :text="t('responses.unblockDelayHint')" wide /></span>
           <XNumber v-model="form.unblock_delay_minutes" :label="t('responses.unblockDelay')"

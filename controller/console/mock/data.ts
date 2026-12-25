@@ -209,11 +209,11 @@ function attackShape(id: number, now: number) {
 function flowRows(now: number) {
   return [
     { time: new Date(now - 20000).toISOString(), node_id: 'flow-b', prefix: '192.0.2.0/24', src_ip: '198.51.100.1',
-      dst_ip: '192.0.2.10', src_port: 53, dst_port: 123, protocol: 17, tcp_flags: 0, packets: 120, bytes: 153600 },
+      dst_ip: '192.0.2.10', src_port: 53, dst_port: 123, protocol: 17, tcp_flags: 0, packets: 120000, sampled_packets: 120, bytes: 153600000 },
     { time: new Date(now - 15000).toISOString(), node_id: 'flow-b', prefix: '192.0.2.0/24', src_ip: '198.51.100.2',
-      dst_ip: '192.0.2.10', src_port: 443, dst_port: 80, protocol: 6, tcp_flags: 18, packets: 80, bytes: 1048576 },
+      dst_ip: '192.0.2.10', src_port: 443, dst_port: 80, protocol: 6, tcp_flags: 18, packets: 80000, sampled_packets: 80, bytes: 104857600 },
     { time: new Date(now - 10000).toISOString(), node_id: 'flow-b', prefix: null, src_ip: '198.51.100.1',
-      dst_ip: '192.0.2.10', src_port: 53, dst_port: 123, protocol: 6, tcp_flags: 0, packets: 40, bytes: 1023 },
+      dst_ip: '192.0.2.10', src_port: 53, dst_port: 123, protocol: 6, tcp_flags: 0, packets: 40, sampled_packets: null, bytes: 1023 },
   ]
 }
 function mitigation(a: any, now: number) {

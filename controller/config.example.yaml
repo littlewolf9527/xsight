@@ -24,7 +24,7 @@ action_engine:
   mode: "observe"
   # Narrow permitted XDrop fields at this packet share (1–100) and sample count (0 disables the sample check).
   xdrop_narrow_pct: 80
-  xdrop_min_sample_packets: 1000
+  xdrop_min_sample_packets: 100
   # Expand permitted ports to this cumulative packet share (1–100), up to this many rules (1–8; 1 disables top-K).
   xdrop_topk_pct: 80
   xdrop_topk_max: 8

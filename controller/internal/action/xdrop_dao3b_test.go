@@ -312,6 +312,10 @@ func TestD3B_S01_SelectionMatrixE2E(t *testing.T) {
 			}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			if c.name == "guard_low_sample" {
+				d3aRestoreShapeConfig(t)
+				SetXDropShapeConfig(80, 1000)
+			}
 			m := d3aMock(t)
 			s := d3aNewStore("pps", 50000)
 			s.bypassFilter = c.bypass

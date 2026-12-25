@@ -26,7 +26,8 @@ type d3aShapeOut struct {
 
 func d3aRestoreShapeConfig(t *testing.T) {
 	t.Helper()
-	t.Cleanup(func() { SetXDropShapeConfig(80, 1000) })
+	prev := xdropShapeSettings
+	t.Cleanup(func() { SetXDropShapeConfig(prev.NarrowPct, prev.MinSamplePackets) })
 }
 
 // d3aShape runs shapeXDropBody on a copy of body (operator action enum != rate_limit).
@@ -121,7 +122,7 @@ func d3aBody(fa *FlowAnalysis, dec string) map[string]any {
 
 func d3aFAOf(dst, dstPct, src, srcPct, ipPct int, samples uint64) *FlowAnalysis {
 	return &FlowAnalysis{DominantDstPort: dst, DominantDstPortPct: dstPct, DominantSrcPort: src, DominantSrcPortPct: srcPct,
-		TopSrcIPs: []string{"192.0.2.10"}, TopSrcIPPct: ipPct, UniqueSrcIPs: 10, SamplePackets: samples}
+		TopSrcIPs: []string{"192.0.2.10"}, TopSrcIPPct: ipPct, UniqueSrcIPs: 10, SamplePackets: samples, EstimatedPackets: samples}
 }
 
 func d3aWantRate(t *testing.T, body map[string]any, action string, rate float64) {
@@ -223,7 +224,7 @@ func TestD3A_S01_SourceValidityAndTieCandidates(t *testing.T) {
 		{"v4_mapped_zero", "198.51.100.7", "::ffff:0.0.0.0"},
 	} {
 		t.Run("zero_source/"+c.name, func(t *testing.T) {
-			fa := &FlowAnalysis{TopSrcIPs: []string{c.src}, TopSrcIPPct: 100, UniqueSrcIPs: 1, SamplePackets: 1000}
+			fa := &FlowAnalysis{TopSrcIPs: []string{c.src}, TopSrcIPPct: 100, UniqueSrcIPs: 1, SamplePackets: 1000, EstimatedPackets: 1000}
 			body := map[string]any{"dst_ip": c.dst, "src_ip": c.src, "protocol": "udp", "action": "drop"}
 			out := d3aShape(t, d3aSrcIPTpl, body, fa, d3aAttack("udp", c.dst, true), d3aPPS(1000), nil)
 			v3NoKeys(t, out.body, "src_ip")
@@ -245,7 +246,7 @@ func TestD3A_S01_SourceValidityAndTieCandidates(t *testing.T) {
 			if strings.Contains(src, ":") {
 				dst = "2001:db8::7"
 			}
-			fa := &FlowAnalysis{TopSrcIPs: []string{src}, TopSrcIPPct: 100, UniqueSrcIPs: 1, SamplePackets: 1000}
+			fa := &FlowAnalysis{TopSrcIPs: []string{src}, TopSrcIPPct: 100, UniqueSrcIPs: 1, SamplePackets: 1000, EstimatedPackets: 1000}
 			body := map[string]any{"dst_ip": dst, "src_ip": src, "protocol": "udp", "action": "drop"}
 			out := d3aShape(t, d3aSrcIPTpl, body, fa, d3aAttack("udp", dst, true), d3aPPS(1000), nil)
 			if out.body["src_ip"] != src || len(out.ids) != 0 {
@@ -255,7 +256,7 @@ func TestD3A_S01_SourceValidityAndTieCandidates(t *testing.T) {
 		}
 	})
 	t.Run("zero_source/positive_control", func(t *testing.T) {
-		fa := &FlowAnalysis{TopSrcIPs: []string{"192.0.2.10"}, TopSrcIPPct: 100, UniqueSrcIPs: 1, SamplePackets: 1000}
+		fa := &FlowAnalysis{TopSrcIPs: []string{"192.0.2.10"}, TopSrcIPPct: 100, UniqueSrcIPs: 1, SamplePackets: 1000, EstimatedPackets: 1000}
 		body := map[string]any{"dst_ip": "198.51.100.7", "src_ip": "192.0.2.10", "protocol": "udp", "action": "drop"}
 		out := d3aShape(t, d3aSrcIPTpl, body, fa, d3aAttack("udp", "198.51.100.7", true), d3aPPS(1000), nil)
 		if out.body["src_ip"] != "192.0.2.10" {
@@ -347,7 +348,7 @@ func TestD3A_S03_FallbackScope(t *testing.T) {
 	d3aRestoreShapeConfig(t)
 	SetXDropShapeConfig(80, 1000)
 	low := d3aFAOf(53, 95, 1234, 95, 95, 100)
-	lowV6 := &FlowAnalysis{TopSrcIPs: []string{"2001:db8:1::1"}, TopSrcIPPct: 95, UniqueSrcIPs: 2, SamplePackets: 100}
+	lowV6 := &FlowAnalysis{TopSrcIPs: []string{"2001:db8:1::1"}, TopSrcIPPct: 95, UniqueSrcIPs: 2, SamplePackets: 100, EstimatedPackets: 100}
 	rateTpl := `{"dst_ip":"{dst_ip}","src_ip":"{src_ip}","dst_port":"{dominant_dst_port}","src_port":"{dominant_src_port}","action":"rate_limit","rate_limit":5000}`
 	rateBody := func() map[string]any {
 		return map[string]any{"dst_ip": "198.51.100.7", "src_ip": "192.0.2.10", "dst_port": float64(53), "src_port": float64(1234), "protocol": "udp", "action": "rate_limit", "rate_limit": float64(5000)}
@@ -559,6 +560,8 @@ func TestD3A_S08_Injection(t *testing.T) {
 	d3aRestoreShapeConfig(t)
 	a := d3aAttack("udp", "198.51.100.7", true)
 	t.Run("package_default_80_1000", func(t *testing.T) {
+		d3aRestoreShapeConfig(t)
+		SetXDropShapeConfig(80, 1000)
 		for _, c := range []struct {
 			name string
 			fa   *FlowAnalysis
@@ -570,7 +573,7 @@ func TestD3A_S08_Injection(t *testing.T) {
 		} {
 			out := d3aShape(t, d3aWebTpl, d3aBody(c.fa, "udp"), c.fa, a, d3aPPS(50000), nil)
 			if _, has := out.body["dst_port"]; has != c.keep {
-				t.Errorf("%s: dst_port kept=%v want %v (default config not 80/1000?)", c.name, has, c.keep)
+				t.Errorf("%s: dst_port kept=%v want %v at 80/1000", c.name, has, c.keep)
 			}
 		}
 	})

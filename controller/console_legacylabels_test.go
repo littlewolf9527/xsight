@@ -13,11 +13,28 @@ import (
 	"testing"
 )
 
-func TestConsoleLegacyLabels(t *testing.T) {
-	file, err := parser.ParseFile(token.NewFileSet(), "internal/action/engine.go", nil, 0)
+func actionSources(t *testing.T, dir string) *ast.File {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	all := &ast.File{Name: ast.NewIdent("action")}
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all.Decls = append(all.Decls, file.Decls...)
+	}
+	return all
+}
+
+func TestConsoleLegacyLabels(t *testing.T) {
+	file := actionSources(t, "internal/action")
 	var formats []string
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)

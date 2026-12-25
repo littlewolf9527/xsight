@@ -221,11 +221,13 @@ gRPC between Node and Controller is plaintext, including the node's API key. Dep
 
 ### xDrop port fields depend on flow samples
 
-Port and source-IP fields of an xDrop rule (`{dominant_dst_port}`, `{dominant_src_port}`, `{src_ip}`) are filled from the attack's sampled flows when the action runs. A field is kept only with at least `action_engine.xdrop_min_sample_packets` sampled packets (default 1000) and a dominant share of at least `xdrop_narrow_pct` (default 80%). Otherwise the field is dropped, or the top ports become several rules (up to `xdrop_topk_max`, default 8). A `drop` rule that ends up with no narrowing field becomes a `rate_limit` at the attack's pps threshold. Early in an attack the rule can therefore be broader than the template suggests. To wait for a clear dominant port, add a precondition such as:
+Port and source-IP fields of an xDrop rule (`{dominant_dst_port}`, `{dominant_src_port}`, `{src_ip}`) are filled from the attack's sampled flows when the action runs. A field is kept only with at least `action_engine.xdrop_min_sample_packets` sampled packets (default 100) and a dominant share of at least `xdrop_narrow_pct` (default 80%). Otherwise the field is dropped, or the top ports become several rules (up to `xdrop_topk_max`, default 8). A `drop` rule that ends up with no narrowing field becomes a `rate_limit` at the attack's pps threshold. The rule can therefore be broader than the template suggests, and a **Once** action keeps that rule for the whole attack. To create the rule only when there is a clear dominant port, add a precondition such as:
 
 ```
 dominant_dst_port_pct  gte  40
 ```
+
+Preconditions are checked when the attack is confirmed and when its type is upgraded; **Periodic** and **Retry Until Success** actions are checked again about every 5 minutes. While the condition does not hold there is no rule, so add a second action with a lower priority and no precondition as a fallback.
 
 Execution logs record each decision as `shape: ...` notes; see the [Controller API reference](controller/API.md#createupdate-action).
 

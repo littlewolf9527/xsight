@@ -6,8 +6,10 @@ import (
 	"encoding/gob"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,10 +18,13 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/littlewolf9527/xsight/controller/internal/configpub"
 	"github.com/littlewolf9527/xsight/controller/internal/store"
+	"github.com/littlewolf9527/xsight/controller/internal/store/storetest"
 )
 
 // Each repository operation locks, and reads return independent snapshots.
 type dao3Store struct {
+	nextAction int
+	targets    map[int][]int
 	store.Store
 	mu         sync.Mutex
 	actions    []store.ResponseAction
@@ -72,7 +77,11 @@ func (r dao3Responses) CreateAction(_ context.Context, a *store.ResponseAction) 
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
 	c := dao3Copy(*a)
-	c.ID = len(r.s.actions) + 1
+	for _, row := range r.s.actions {
+		r.s.nextAction = max(r.s.nextAction, row.ID)
+	}
+	r.s.nextAction++
+	c.ID = r.s.nextAction
 	r.s.actions = append(r.s.actions, c)
 	return c.ID, nil
 }
@@ -96,6 +105,12 @@ func (r dao3Responses) DeleteAction(_ context.Context, id int) error {
 			break
 		}
 	}
+	delete(r.s.targets, id)
+	for i, a := range r.s.actions {
+		if a.PairedWith != nil && *a.PairedWith == id {
+			r.s.actions[i].PairedWith = nil
+		}
+	}
 	return nil
 }
 func (r dao3Responses) SetPairedWith(_ context.Context, id int, p *int) error {
@@ -112,10 +127,76 @@ func (r dao3Responses) CountActionsByWebhookConnector(context.Context, int) (int
 	return 0, nil
 }
 
-type dao3Targets struct{ store.XDropTargetRepo }
+func (r dao3Responses) withActionSet(write func(*dao3Store) error) error {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	tx := &dao3Store{actions: slices.Clone(r.s.actions)}
+	tx.nextAction, tx.targets = r.s.nextAction, maps.Clone(r.s.targets)
+	err := write(tx)
+	r.s.nextAction = tx.nextAction
+	if err == nil {
+		r.s.actions, r.s.targets = tx.actions, tx.targets
+	}
+	return err
+}
 
-func (s *dao3Store) XDropTargets() store.XDropTargetRepo  { return dao3Targets{} }
-func (dao3Targets) Set(context.Context, int, []int) error { return nil }
+func (r dao3Responses) CreateActionSet(ctx context.Context, parent, child *store.ResponseAction, ids []int) (int, error) {
+	var id int
+	err := r.withActionSet(func(tx *dao3Store) error {
+		var err error
+		id, err = storetest.CreateActionSet(ctx, tx.Responses(), tx.XDropTargets(), parent, child, ids)
+		return err
+	})
+	return id, err
+}
+func (r dao3Responses) UpdateActionSet(ctx context.Context, parent, child *store.ResponseAction, ids []int) error {
+	return r.withActionSet(func(tx *dao3Store) error {
+		return storetest.UpdateActionSet(ctx, tx.Responses(), tx.XDropTargets(), parent, child, ids)
+	})
+}
+func (r dao3Responses) DeleteActionSet(ctx context.Context, id int, pair *int) error {
+	return r.withActionSet(func(tx *dao3Store) error {
+		return storetest.DeleteActionSet(ctx, tx.Responses(), id, pair)
+	})
+}
+
+type dao3Targets struct {
+	store.XDropTargetRepo
+	s *dao3Store
+}
+
+func (s *dao3Store) XDropTargets() store.XDropTargetRepo { return dao3Targets{s: s} }
+func (r dao3Targets) Set(ctx context.Context, id int, ids []int) error {
+	_, _, err := r.Replace(ctx, id, ids)
+	return err
+}
+func (r dao3Targets) Replace(_ context.Context, id int, ids []int) ([]int, bool, error) {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+
+	if !slices.ContainsFunc(r.s.actions, func(a store.ResponseAction) bool { return a.ID == id }) {
+		if len(ids) != 0 {
+			return nil, false, fmt.Errorf("missing action %d", id)
+		}
+		return nil, false, nil
+	}
+	if r.s.targets == nil {
+		r.s.targets = map[int][]int{}
+	}
+	old := r.s.targets[id]
+	r.s.targets[id] = slices.Clone(ids)
+	slices.Sort(r.s.targets[id])
+	return old, true, nil
+}
+func (r dao3Targets) List(_ context.Context, id int) ([]store.XDropConnector, error) {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	var rows []store.XDropConnector
+	for _, cid := range r.s.targets[id] {
+		rows = append(rows, store.XDropConnector{ID: cid})
+	}
+	return rows, nil
+}
 
 type dao3Nodes struct{ store.NodeRepo }
 

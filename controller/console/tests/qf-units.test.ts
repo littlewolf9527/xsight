@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { conditionsChanged, connectorName, defaults, exampleKey, fill, paired, payload, phaseRows,
+import { conditionsChanged, connectorName, defaults, exampleKey, fill, hiddenFields, paired, payload, phaseRows,
   saveAction, validate } from '../src/views/responses/data'
 import type { Condition, Form, Phase, Send } from '../src/views/responses/data'
 import zh from '../src/i18n/zh'
@@ -53,6 +53,40 @@ describe('G-units payload literal contracts', () => {
       target_node_ids: [], shell_extra_args: '', bgp_route_map: '', bgp_withdraw_delay_minutes: 0,
       unblock_delay_minutes: 0, enabled: false, preconditionsLoaded: true, preconditions: [one],
     })
+  })
+  it('fields the form cannot show survive an edit', () => {
+    const stored = { dst_ip: '{dst_ip}', dst_port: 443, protocol: 'udp', ttl: 64, fragment: true,
+      action: 'drop', rate_limit: 9, comment: 'edge rule' }
+    const f = fill({ id: 7, action_type: 'xdrop', xdrop_action: 'filter_l4',
+      xdrop_fields: ['dst_ip', 'dst_port', 'protocol'], xdrop_custom_payload: stored }, true, [])
+    const sent = () => payload(f, 'on_detected').xdrop_custom_payload
+    expect(sent()).toEqual({ dst_ip: '{dst_ip}', dst_port: 443, protocol: 'udp', ttl: 64, fragment: true,
+      action: 'drop', comment: 'edge rule' })
+    expect(hiddenFields(f)).toEqual([['dst_port', 443], ['protocol', 'udp'], ['ttl', 64], ['fragment', true],
+      ['comment', 'edge rule']])
+    f.xdrop_fields = ['dst_ip', 'src_ip']; f.xdrop_action = 'rate_limit'; f.xdrop_rate_limit = 500
+    expect(sent()).toEqual({ dst_ip: '{dst_ip}', src_ip: '{src_ip}', ttl: 64, fragment: true,
+      action: 'rate_limit', rate_limit: 500, comment: 'edge rule' })
+    expect(hiddenFields(f)).toEqual([['ttl', 64], ['fragment', true], ['comment', 'edge rule']])
+    f.xdrop_payload = undefined
+    expect(sent()).toEqual({ dst_ip: '{dst_ip}', src_ip: '{src_ip}', action: 'rate_limit', rate_limit: 500,
+      comment: 'attack #{attack_id} {decoder}' })
+    expect(stored.dst_port).toBe(443)
+  })
+  it('a stored rule without any of the five fields gets none added', () => {
+    const f = fill({ id: 7, action_type: 'xdrop', xdrop_action: 'filter_l4', xdrop_fields: null,
+      xdrop_custom_payload: { src_cidr: '192.0.2.0/24', action: 'drop' } }, true, [])
+    expect(f.xdrop_fields).toEqual([])
+    expect(hiddenFields(f)).toEqual([['src_cidr', '192.0.2.0/24']])
+    expect(validate(f)).toEqual({ key: 'responses.filterFieldsRequired' })
+    f.xdrop_fields = ['src_port']
+    expect(validate(f)).toBeUndefined()
+    expect(payload(f, 'on_detected').xdrop_custom_payload).toEqual({ src_cidr: '192.0.2.0/24',
+      src_port: '{dominant_src_port}', action: 'drop', comment: 'attack #{attack_id} {decoder}' })
+  })
+  it.each([null, undefined])('without a stored payload (%s) the form still starts with dst_ip', stored => {
+    expect(fill({ id: 7, action_type: 'xdrop', xdrop_action: 'unblock', xdrop_fields: null,
+      xdrop_custom_payload: stored }, true, []).xdrop_fields).toEqual(['dst_ip'])
   })
   it('validation precedence then trim and 1-based row W17', () => {
     const f = form({ action_type: 'xdrop', xdrop_action: 'rate_limit', xdrop_fields: [], xdrop_rate_limit: 0,

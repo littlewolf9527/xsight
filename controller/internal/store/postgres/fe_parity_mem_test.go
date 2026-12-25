@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"sort"
@@ -15,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/littlewolf9527/xsight/controller/internal/store"
+	"github.com/littlewolf9527/xsight/controller/internal/store/storetest"
 )
 
 // Unimplemented methods remain nil: an unexpected handler path must fail the harness.
@@ -564,6 +566,35 @@ func (r *feResponse) DeleteAction(_ context.Context, id int) error {
 	return nil
 }
 
+func (r *feResponse) withActionSet(write func(*feMemory) error) error {
+	tx := *r.m
+	tx.actions, tx.targets, tx.conditions = maps.Clone(tx.actions), maps.Clone(tx.targets), maps.Clone(tx.conditions)
+	if err := write(&tx); err != nil {
+		return err
+	}
+	r.m.actions, r.m.targets, r.m.conditions = tx.actions, tx.targets, tx.conditions
+	return nil
+}
+func (r *feResponse) CreateActionSet(ctx context.Context, parent, child *store.ResponseAction, ids []int) (int, error) {
+	var id int
+	err := r.withActionSet(func(tx *feMemory) error {
+		var err error
+		id, err = storetest.CreateActionSet(ctx, tx.Responses(), tx.XDropTargets(), parent, child, ids)
+		return err
+	})
+	return id, err
+}
+func (r *feResponse) UpdateActionSet(ctx context.Context, parent, child *store.ResponseAction, ids []int) error {
+	return r.withActionSet(func(tx *feMemory) error {
+		return storetest.UpdateActionSet(ctx, tx.Responses(), tx.XDropTargets(), parent, child, ids)
+	})
+}
+func (r *feResponse) DeleteActionSet(ctx context.Context, id int, pair *int) error {
+	return r.withActionSet(func(tx *feMemory) error {
+		return storetest.DeleteActionSet(ctx, tx.Responses(), id, pair)
+	})
+}
+
 type fePrecondition struct {
 	store.PreconditionRepo
 	m *feMemory
@@ -617,8 +648,27 @@ func (r *feTargets) List(_ context.Context, id int) ([]store.XDropConnector, err
 	return rows, nil
 }
 func (r *feTargets) Set(_ context.Context, id int, ids []int) error {
-	r.m.targets[id] = slices.Clone(ids)
+	_, exists := r.m.actions[id]
+	seen := map[int]bool{}
+	for _, cid := range ids {
+		if _, ok := r.m.xdrop[cid]; !ok || !exists {
+			return feError("23503")
+		}
+		if seen[cid] {
+			return feError("23505")
+		}
+		seen[cid] = true
+	}
+	if exists {
+		r.m.targets[id] = slices.Clone(ids)
+	}
 	return nil
+}
+func (r *feTargets) Replace(ctx context.Context, id int, ids []int) ([]int, bool, error) {
+	_, exists := r.m.actions[id]
+	old := slices.Clone(r.m.targets[id])
+	slices.Sort(old)
+	return old, exists, r.Set(ctx, id, ids)
 }
 
 type feDyn struct {

@@ -267,8 +267,8 @@ Changing API URL requires a new API key; leave the key blank to keep it when the
 
 **Source IP / Destination Port / Source Port only allow narrowing.** Checking them lets xSight add the attack's top source IP, top destination port or top source port, taken from flow samples filtered to the attack's protocol and flags. A field is added only when:
 
-- there are at least `xdrop_min_sample_packets` samples (default 1000; 0 turns this check off), and
-- its top value has at least `xdrop_narrow_pct` % of the samples (default 80).
+- at least `xdrop_min_sample_packets` packets were actually sampled, before scaling by the sampling rate (default 100; 0 turns this check off; for nodes up to v1.4.1 their reported packet count is used), and
+- its top value has at least `xdrop_narrow_pct` % of the packets (default 80).
 
 If both ports qualify, only the source port is used. If none of the checked fields can be used, the rule is not narrowed. In that case a **Filter L4 (drop)** action becomes a **rate_limit at the triggering rule's PPS threshold**, so a broad rule throttles instead of dropping everything to the target. If the triggering rule is not a PPS rule (for example a BPS rule or a dynamic-detection attack), the broad drop is sent. This fallback does not apply to Rate Limit actions, `fragment` or anomaly attacks.
 
@@ -451,6 +451,7 @@ Roles: `admin` can change everything; `viewer` and `operator` are read-only. Log
 | `handshake rejected: node disabled` | node disabled | re-enable with `PUT /api/nodes/<id>` and `{"enabled":true}`; no console control |
 | Node offline | no report in the last 10 s | node service running, TCP 50051 reachable, node log |
 | Config status Pending · {n} behind / drift grows | pushes do not reach the node | network to 50051, node log for `apply ConfigPush failed` |
+| Config status Failed | the node could not apply the current configuration, e.g. a flow listener port is in use | node log for `failed to start listener`; fix the address or free the port, then edit and save the listener, or restart the node |
 | Online but no traffic (XDP) | no watched prefix, or mirror not delivering | add a prefix; check the interface receives the mirror |
 | Online but no traffic (Flow) | no listener or source, or exporter address differs from the registered device IP | **Flow**; unregistered exporters are ignored |
 

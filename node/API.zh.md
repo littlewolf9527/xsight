@@ -191,8 +191,11 @@ per-prefix 流量计数器，出现在 `StatsReport.prefix_stats` 和 `StatsRepo
 | `dst_port` | uint32 | 目的端口 |
 | `protocol` | uint32 | IP 协议号（6=TCP, 17=UDP, 1=ICMP） |
 | `tcp_flags` | uint32 | 此流中所有 TCP flags 的累积 OR |
-| `packets` | uint64 | 包数 |
-| `bytes_total` | uint64 | 字节数 |
+| `packets` | uint64 | 供 v1.4.1 及更早的控制器使用。XDP 节点为抽到的包数，flow 节点为估算包数 |
+| `bytes_total` | uint64 | 字节数，口径与 `packets` 相同 |
+| `sampled_packets` | uint64 | 实际抽到的包数。0 = 未上报（例如 v1.4.1 及更早的节点），这时控制器使用 `packets`、`bytes_total` |
+| `estimated_packets` | uint64 | 估算包数，两种节点口径一致：抽到的包数 × 采样率 |
+| `estimated_bytes` | uint64 | 估算字节数，换算方式相同 |
 
 ### PacketSample
 

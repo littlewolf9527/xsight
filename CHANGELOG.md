@@ -1,5 +1,43 @@
 # Changelog
 
+## v1.5.0 — 2026-12-26
+
+### Upgrade notes (read first)
+
+- When a flow listener cannot start, for example because its port is in use, an upgraded node now reports **Failed** instead of **Synced** after a configuration change. The other listeners keep running. A failure on a restart without a configuration change is only in the node and controller logs. Fix the address or free the port; the node tries again on the next configuration push or reconnect.
+- `xdrop_min_sample_packets` now counts packets that were actually sampled, and its default is 100 instead of 1000. Until now flow nodes counted sampled packets times the sampling rate, so one packet at 1:1000 was enough to narrow an xDrop rule to a port or source IP. With fewer samples than the minimum the rule is not narrowed. If the template has no fixed port or source IP either, a drop action becomes a rate limit; if the triggering rule is not a PPS rule, it stays a drop and covers the whole protocol to the target.
+- If your configuration file sets `xdrop_min_sample_packets: 1000` (the example file did), change it to 100. With 1000 real samples as the minimum, most attacks seen by flow nodes would no longer be narrowed.
+- The new counting applies once both the node and the controller are upgraded; the order does not matter.
+- The nullable column `sampled_packets` is added to `flow_logs` automatically. Existing rows are not rewritten.
+
+### Changed
+
+- Changing the listener list of a flow node restarts only the listeners that were added, removed, disabled or switched to another protocol. The others keep their NetFlow and IPFIX templates.
+- `PUT /api/actions/:id/xdrop-targets` writes an audit entry, and deleting an xDrop action records its targets unless they cannot be read.
+- A change that was saved but could not be published because the database read failed before a delivery version was assigned now has an audit entry, without a delivery version.
+- An action update that fails while clearing the targets of a non-xDrop action returns 500 and changes nothing. The `rollback incomplete` error text no longer exists.
+- `PUT /api/actions/:id` returns an error, normally 404, if the action was deleted while the request was running, instead of reporting success.
+- Traffic samples: `packets` and `bytes` are now estimates (sampled values times the sampling rate) for XDP nodes too, as they already were for flow nodes, so the numbers of XDP nodes grow by the sampling rate. This applies to new samples once both the node and the controller are upgraded; existing rows do not change. `GET /api/attacks/:id/sensor-logs` has the new field `sampled_packets`, shown as **Sampled** in the console.
+- `GET /api/responses/:id` returns 500 when it cannot read the actions or their xDrop targets, instead of returning an empty list.
+
+### Fixes
+
+- An xDrop rule could stay on the firewall after the attack ended if the 30-second limit of the action expired right after the rule was created, for example with several slow connectors. Recording the rule no longer depends on that limit.
+- A new xDrop action could run against every enabled connector if an attack started before its targets were stored. The action, its targets and its paired action are now written in one transaction, as are updates and deletions.
+- When XDP nodes and flow nodes saw the same attack, port and source shares were computed from two different units and leaned towards the flow nodes. Once the nodes and the controller are upgraded, both use estimated packets.
+- An xDrop rule created right after an attack was confirmed did not use the flow samples that triggered the attack. For attacks seen by flow nodes there were often no samples at all, so the rule was not narrowed. Samples now count from one second before the attack was noticed, also for preconditions based on flows and for the flow summary in webhooks.
+- When the controller could not read a flow node's listeners or sources while the node was connecting, the node received an incomplete list, stopped the missing listeners and was still shown as synced. The connection attempt is now rejected; the node keeps its listeners and tries again after 1 to 30 seconds.
+- Saving an xDrop action in the console no longer drops rule fields set through the API, such as `ttl`, `dscp`, `src_cidr`, a fixed port or a custom comment. The editor lists them, and **Do not keep** removes them.
+- Editing an action again right after saving it shows the saved values. The editor could show the old values, and saving once more wrote them back.
+- Editing a stored xDrop action that has none of the five match fields no longer adds the destination IP to it. No field is ticked, and at least one must be chosen before saving.
+- Notices in the console no longer cover the **Cancel** and **Save** buttons of an open editor.
+- The action editor says when the connector list failed to load, and that a new xDrop action without targets applies to every enabled connector.
+
+### Development
+
+- GitHub runs `scripts/check.sh` on pushes to `main` and on pull requests. Tests that need a database or root are skipped there.
+- `scripts/check.sh` runs the node tests on non-Linux hosts and the console tests when dependencies are installed, and lists everything it skipped.
+
 ## v1.4.1 — 2026-12-25
 
 ### Upgrade notes (read first)

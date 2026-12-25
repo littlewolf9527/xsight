@@ -5,13 +5,17 @@ root=$(git rev-parse --show-toplevel) && cd "$root" || exit 1
 passed=0
 failed=0
 skipped=0
+skipped_names=()
 
 result() {
     printf '%s %s\n' "$1" "$2"
     case "$1" in
         PASS) passed=$((passed + 1)) ;;
         FAIL) failed=$((failed + 1)) ;;
-        SKIP) skipped=$((skipped + 1)) ;;
+        SKIP)
+            skipped_names[skipped]=$2
+            skipped=$((skipped + 1))
+            ;;
     esac
 }
 
@@ -71,6 +75,24 @@ run fmt check_fmt
 run ctl-vet in_module controller go vet ./...
 run ctl-test in_module controller go test ./... -count=1
 run ctl-race in_module controller go test -race ./... -count=1
+if [ -z "${XSIGHT_TEST_ADMIN_DSN:-}" ]; then
+    printf '%s\n' 'XSIGHT_TEST_ADMIN_DSN is unset. Real database tests did not run.'
+    result SKIP ctl-database
+fi
+
+if [ -x controller/console/node_modules/.bin/vue-tsc ]; then
+    run console-typecheck in_module controller/console node_modules/.bin/vue-tsc --noEmit
+else
+    printf '%s\n' 'Local vue-tsc is missing or not executable. Run npm ci in controller/console first.'
+    result SKIP console-typecheck
+fi
+if [ -x controller/console/node_modules/.bin/vitest ]; then
+    run console-vitest in_module controller/console node_modules/.bin/vitest run
+else
+    printf '%s\n' 'Local vitest is missing or not executable. Run npm ci in controller/console first.'
+    result SKIP console-vitest
+fi
+
 run shared-vet in_module shared go vet ./...
 run shared-test in_module shared go test ./... -count=1
 
@@ -81,8 +103,16 @@ if [ "$platform_status" -ne 0 ]; then
     result FAIL node-vet
     result FAIL node-test
 elif [ "$platform" != Linux ]; then
-    result SKIP node-vet
-    result SKIP node-test
+    run node-vet in_module node go vet ./...
+    run node-test in_module node go test ./... -count=1
+    printf 'Linux-only node tests did not run on %s.\n' "$platform"
+    result SKIP node-linux-test
+    if [ -f node/internal/bpf/xsight_x86_bpfel.go ] && [ -f node/internal/bpf/xsight_x86_bpfel.o ]; then
+        run node-linux-vet in_module node env GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go vet ./...
+    else
+        printf '%s\n' 'Linux cross-vet requires both node/internal/bpf/xsight_x86_bpfel.go and .o.'
+        result SKIP node-linux-vet
+    fi
 elif [ ! -f node/internal/bpf/xsight_x86_bpfel.o ]; then
     printf '%s\n' 'BPF object missing; run scripts/build-node.sh bpf first (requires node/bpf/vmlinux.h).'
     result FAIL node-vet
@@ -92,6 +122,9 @@ else
     run node-test in_module node go test ./... -count=1
 fi
 
+if [ "$skipped" -gt 0 ]; then
+    printf 'skipped: %s\n' "${skipped_names[*]}"
+fi
 printf 'check: %s passed, %s failed, %s skipped\n' "$passed" "$failed" "$skipped"
 if [ "$failed" -gt 0 ]; then
     exit 1

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http/httptest"
 	"reflect"
@@ -28,6 +29,7 @@ import (
 	pb "github.com/littlewolf9527/xsight/controller/internal/pb"
 	"github.com/littlewolf9527/xsight/controller/internal/store"
 	"github.com/littlewolf9527/xsight/controller/internal/store/ring"
+	"github.com/littlewolf9527/xsight/controller/internal/store/storetest"
 	"github.com/littlewolf9527/xsight/controller/internal/tracker"
 )
 
@@ -45,6 +47,8 @@ type dao14d1Store struct {
 	responses                map[int]store.Response
 	actions                  map[int]store.ResponseAction
 	responseActions          map[int][]store.ResponseAction
+	targets                  map[int][]int
+	nextAction               int
 	responseUpdate           *store.Response
 	templateUpdate           *store.ThresholdTemplate
 	thresholdUpdate          *store.Threshold
@@ -69,6 +73,7 @@ func dao14d1Fixture() *dao14d1Store {
 		responses:       map[int]store.Response{1: {ID: 1, Name: "r-old", Description: "d-old", Enabled: true, ActionCount: 3}},
 		actions:         map[int]store.ResponseAction{10: {ID: 10, ResponseID: 1, ActionType: store.ActionTypeXDrop, TriggerPhase: "on_detected", RunMode: "once", Execution: "automatic", Enabled: true, XDropAction: "filter_l4", XDropCustomPayload: json.RawMessage("{\"dst_ip\":\"192.0.2.1\"}")}},
 		responseActions: map[int][]store.ResponseAction{},
+		targets:         map[int][]int{10: {3}}, nextAction: 40,
 	}
 }
 func (s *dao14d1Store) hit(key string, write bool) error {
@@ -373,13 +378,15 @@ func (r dao14d1Responses) GetAction(_ context.Context, id int) (*store.ResponseA
 	return nil, pgx.ErrNoRows
 }
 func (r dao14d1Responses) CreateAction(_ context.Context, row *store.ResponseAction) (int, error) {
+	id := r.s.nextAction
+	r.s.nextAction++
 	err := r.s.hit("Responses.CreateAction", true)
 	if err == nil {
-		copy := *row
-		copy.ID = 40
-		r.s.actions[40] = copy
+		copy := dao12aCopy(*row)
+		copy.ID = id
+		r.s.actions[id] = copy
 	}
-	return 40, err
+	return id, err
 }
 func (r dao14d1Responses) UpdateAction(_ context.Context, row *store.ResponseAction) error {
 	err := r.s.hit("Responses.UpdateAction", true)
@@ -389,14 +396,78 @@ func (r dao14d1Responses) UpdateAction(_ context.Context, row *store.ResponseAct
 	return err
 }
 func (r dao14d1Responses) DeleteAction(_ context.Context, id int) error {
+	if err := r.s.hit("Responses.DeleteAction", true); err != nil {
+		return err
+	}
 	delete(r.s.actions, id)
-	return r.s.hit("Responses.DeleteAction", true)
+	delete(r.s.targets, id)
+	for key, a := range r.s.actions {
+		if a.PairedWith != nil && *a.PairedWith == id {
+			a.PairedWith = nil
+			r.s.actions[key] = a
+		}
+	}
+	return nil
 }
-func (r dao14d1XDropTargets) List(context.Context, int) ([]store.XDropConnector, error) {
-	return []store.XDropConnector{{ID: 3, Enabled: true}}, nil
+func (r dao14d1Responses) SetPairedWith(_ context.Context, id int, pair *int) error {
+	if err := r.s.hit("Responses.SetPairedWith", true); err != nil {
+		return err
+	}
+	a := r.s.actions[id]
+	a.PairedWith = snapshotPointer(pair)
+	r.s.actions[id] = a
+	return nil
 }
-func (r dao14d1XDropTargets) Set(context.Context, int, []int) error {
-	return r.s.hit("Targets.Set", true)
+func (r dao14d1Responses) withActionSet(write func() error) error {
+	actions, targets := r.s.actions, r.s.targets
+	r.s.actions, r.s.targets = maps.Clone(actions), maps.Clone(targets)
+	if err := write(); err != nil {
+		r.s.actions, r.s.targets = actions, targets
+		return err
+	}
+	return nil
+}
+func (r dao14d1Responses) CreateActionSet(ctx context.Context, parent, child *store.ResponseAction, ids []int) (int, error) {
+	var id int
+	err := r.withActionSet(func() error {
+		var err error
+		id, err = storetest.CreateActionSet(ctx, r, r.s.XDropTargets(), parent, child, ids)
+		return err
+	})
+	return id, err
+}
+func (r dao14d1Responses) UpdateActionSet(ctx context.Context, parent, child *store.ResponseAction, ids []int) error {
+	return r.withActionSet(func() error {
+		return storetest.UpdateActionSet(ctx, r, r.s.XDropTargets(), parent, child, ids)
+	})
+}
+func (r dao14d1Responses) DeleteActionSet(ctx context.Context, id int, pair *int) error {
+	return r.withActionSet(func() error {
+		return storetest.DeleteActionSet(ctx, r, id, pair)
+	})
+}
+func (r dao14d1XDropTargets) List(_ context.Context, id int) ([]store.XDropConnector, error) {
+	var out []store.XDropConnector
+	for _, cid := range r.s.targets[id] {
+		out = append(out, store.XDropConnector{ID: cid, Enabled: true})
+	}
+	return out, nil
+}
+func (r dao14d1XDropTargets) Set(_ context.Context, id int, ids []int) error {
+	if err := r.s.hit("Targets.Set", true); err != nil {
+		return err
+	}
+	if _, ok := r.s.actions[id]; !ok && len(ids) > 0 {
+		return &pgconn.PgError{Code: "23503"}
+	}
+	r.s.targets[id] = slices.Clone(ids)
+	return nil
+}
+func (r dao14d1XDropTargets) Replace(ctx context.Context, id int, ids []int) ([]int, bool, error) {
+	_, ok := r.s.actions[id]
+	old := slices.Clone(r.s.targets[id])
+	slices.Sort(old)
+	return old, ok, r.Set(ctx, id, ids)
 }
 func (r dao14d1Preconditions) ReplaceAll(context.Context, int, []store.ActionPrecondition) error {
 	return r.s.hit("Preconditions.ReplaceAll", true)
@@ -633,15 +704,14 @@ func TestDao14d1_G1(t *testing.T) {
 				t.Errorf("injection %s reached %d times, want 1", tc.key, s.calls[tc.key])
 			}
 			switch tc.name {
-			case "AC2":
-				dao14d1NoWrites(t, s, "Responses.CreateAction", "Targets.Set", "Responses.DeleteAction")
-				if s.calls["Responses.DeleteAction"] != 1 {
-					t.Error("missing create rollback")
+			case "AC2", "AC3":
+				method := "Responses.CreateAction"
+				if tc.name == "AC3" {
+					method = "Responses.UpdateAction"
 				}
-			case "AC3":
-				dao14d1NoWrites(t, s, "Responses.UpdateAction", "Targets.Set", "Responses.UpdateAction")
-				if !reflect.DeepEqual(s.actions[10], before) {
-					t.Error("parent row was not restored")
+				dao14d1NoWrites(t, s, method, "Targets.Set")
+				if !reflect.DeepEqual(s.actions, map[int]store.ResponseAction{10: before}) || !reflect.DeepEqual(s.targets, map[int][]int{10: {3}}) {
+					t.Error("target failure changed actions or targets")
 				}
 			default:
 				if strings.HasPrefix(tc.name, "B4_") || tc.method == "GET" {

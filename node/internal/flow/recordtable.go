@@ -18,10 +18,11 @@ type FlowKey struct {
 
 // FlowEntry holds aggregated counters for a single flow.
 type FlowEntry struct {
-	Key      FlowKey
-	Packets  uint64
-	Bytes    uint64
-	TCPFlags uint8
+	Key            FlowKey
+	Packets        uint64
+	Bytes          uint64
+	SampledPackets uint64
+	TCPFlags       uint8
 }
 
 // FlowRecordTable aggregates flow records by 5-tuple.
@@ -59,7 +60,7 @@ func ipTo16(ip net.IP) [16]byte {
 }
 
 func (t *FlowRecordTable) Add(srcIP, dstIP net.IP, srcPort, dstPort uint16,
-	protocol uint8, tcpFlags uint8, packets, bytes uint64) {
+	protocol uint8, tcpFlags uint8, packets, bytes, sampledPackets uint64) {
 
 	key := FlowKey{
 		SrcIP:    ipTo16(srcIP),
@@ -82,6 +83,7 @@ func (t *FlowRecordTable) Add(srcIP, dstIP net.IP, srcPort, dstPort uint16,
 	}
 	entry.Packets += packets
 	entry.Bytes += bytes
+	entry.SampledPackets += sampledPackets
 	entry.TCPFlags |= tcpFlags
 }
 

@@ -308,7 +308,8 @@ tr.link { cursor: pointer; } tr.link:hover { background: var(--sunk); }
 .toasts {
   position: fixed;
   right: 18px;
-  bottom: 18px;
+  /* Above .drawer-foot, so a notice never covers its buttons. */
+  bottom: 64px;
   display: flex;
   flex-direction: column;
   gap: 8px;

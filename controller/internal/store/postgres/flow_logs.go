@@ -21,7 +21,7 @@ func (r *flowLogRepo) BulkInsert(ctx context.Context, flows []store.FlowLog) err
 	columns := []string{
 		"time", "node_id", "prefix", "src_ip", "dst_ip",
 		"src_port", "dst_port", "protocol", "tcp_flags",
-		"packets", "bytes",
+		"packets", "bytes", "sampled_packets",
 	}
 
 	rows := make([][]any, len(flows))
@@ -29,7 +29,7 @@ func (r *flowLogRepo) BulkInsert(ctx context.Context, flows []store.FlowLog) err
 		rows[i] = []any{
 			f.Time, f.NodeID, f.Prefix, f.SrcIP, f.DstIP,
 			f.SrcPort, f.DstPort, f.Protocol, f.TCPFlags,
-			f.Packets, f.Bytes,
+			f.Packets, f.Bytes, f.SampledPackets,
 		}
 	}
 
@@ -58,7 +58,7 @@ func (r *flowLogRepo) QueryByDstIP(ctx context.Context, filter store.FlowLogFilt
 		if err := rows.Scan(
 			&f.Time, &f.NodeID, &f.Prefix, &f.SrcIP, &f.DstIP,
 			&f.SrcPort, &f.DstPort, &f.Protocol, &f.TCPFlags,
-			&f.Packets, &f.Bytes,
+			&f.Packets, &f.Bytes, &f.SampledPackets,
 		); err != nil {
 			return nil, err
 		}
@@ -83,7 +83,7 @@ func (r *flowLogRepo) QueryBySrcIP(ctx context.Context, filter store.FlowLogFilt
 		if err := rows.Scan(
 			&f.Time, &f.NodeID, &f.Prefix, &f.SrcIP, &f.DstIP,
 			&f.SrcPort, &f.DstPort, &f.Protocol, &f.TCPFlags,
-			&f.Packets, &f.Bytes,
+			&f.Packets, &f.Bytes, &f.SampledPackets,
 		); err != nil {
 			return nil, err
 		}
@@ -152,7 +152,7 @@ func flowLogQuery(filter store.FlowLogFilter, addrCol string) (string, []any) {
 	}
 
 	return fmt.Sprintf(`SELECT time, node_id, prefix::TEXT, src_ip::TEXT, dst_ip::TEXT,
-		src_port, dst_port, protocol, tcp_flags, packets, bytes
+		src_port, dst_port, protocol, tcp_flags, packets, bytes, sampled_packets
 		FROM flow_logs%s
 		ORDER BY packets DESC
 		LIMIT %d`, where, limit), args

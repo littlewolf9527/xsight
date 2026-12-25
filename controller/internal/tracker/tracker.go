@@ -781,7 +781,7 @@ func (t *Tracker) RecoverFromDB(ctx context.Context) error {
 			Key:         key,
 			State:       StateActive,
 			DBID:        a.ID,
-			Prefix:      "", // will be resolved on next detection tick
+			Prefix:      "", // Restored attacks have no prefix text, and later detections do not fill it in.
 			AttackType:  a.AttackType,
 			Severity:    a.Severity,
 			PeakPPS:     a.PeakPPS,
