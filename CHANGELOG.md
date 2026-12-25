@@ -35,7 +35,8 @@
 
 ### Development
 
-- GitHub runs `scripts/check.sh` on pushes to `main` and on pull requests. Tests that need a database or root are skipped there.
+- The node builds on hosts with a newer kernel (seen with 7.0), whose generated `vmlinux.h` failed to compile with "declaration does not declare anything".
+- GitHub runs `scripts/check.sh` on pushes to `main` and on pull requests. Tests that need a database are skipped there.
 - `scripts/check.sh` runs the node tests on non-Linux hosts and the console tests when dependencies are installed, and lists everything it skipped.
 
 ## v1.4.1 — 2026-12-25

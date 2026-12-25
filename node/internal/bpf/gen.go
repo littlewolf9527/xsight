@@ -8,4 +8,6 @@
 // `go build` will succeed. See Makefile targets: `make generate build`.
 package bpf
 
-//go:generate go run github.com/cilium/ebpf/cmd/bpf2go -cc clang -cflags "-O2 -g -Wall -Werror" -target amd64 xsight ../../bpf/xsight.c
+// Clang needs MS extensions for anonymous tagged struct members in vmlinux.h.
+//
+//go:generate go run github.com/cilium/ebpf/cmd/bpf2go -cc clang -cflags "-O2 -g -Wall -Werror -fms-extensions -Wno-microsoft-anon-tag" -target amd64 xsight ../../bpf/xsight.c

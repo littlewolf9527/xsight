@@ -36,6 +36,6 @@ jobs:
           bpftool btf dump file /sys/kernel/btf/vmlinux format c > node/bpf/vmlinux.h
           test -s node/bpf/vmlinux.h
           scripts/build-node.sh bpf
-      # Database tests need XSIGHT_TEST_ADMIN_DSN and kernel tests need root; both are skipped here
-      # and the script lists the database skip in its last lines.
-      - run: scripts/check.sh
+      # The kernel tests refuse to be skipped and need root. Database tests need
+      # XSIGHT_TEST_ADMIN_DSN; the script lists them as skipped in its last lines.
+      - run: sudo -E env "PATH=$PATH" scripts/check.sh

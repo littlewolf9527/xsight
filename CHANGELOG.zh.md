@@ -35,7 +35,8 @@
 
 ### 开发
 
-- 推送到 `main` 和提交 PR 时，GitHub 会运行 `scripts/check.sh`。需要数据库或 root 的测试在那里跳过。
+- 内核较新的主机（在 7.0 上遇到）也能编译节点。以前这类主机生成的 `vmlinux.h` 会编译失败，提示 "declaration does not declare anything"。
+- 推送到 `main` 和提交 PR 时，GitHub 会运行 `scripts/check.sh`。需要数据库的测试在那里跳过。
 - `scripts/check.sh` 在非 Linux 主机上也运行节点测试，装好依赖时运行控制台测试，并列出所有跳过的项。
 
 ## v1.4.1 — 2026-12-25

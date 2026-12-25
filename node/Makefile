@@ -6,7 +6,8 @@ LLVM_STRIP ?= llvm-strip
 GO         ?= go
 
 # BPF settings
-BPF_CFLAGS := -O2 -g -Wall -Werror -target bpf
+# Clang needs MS extensions for anonymous tagged struct members in vmlinux.h.
+BPF_CFLAGS := -O2 -g -Wall -Werror -fms-extensions -Wno-microsoft-anon-tag -target bpf
 BPF_SRC    := bpf/xsight.c
 BPF_HDR    := bpf/xsight.h
 BPF_OBJ    := bpf/xsight.elf
