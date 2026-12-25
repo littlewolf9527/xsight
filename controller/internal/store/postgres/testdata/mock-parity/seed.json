@@ -1822,7 +1822,9 @@
       "sample_rate": 1000,
       "description": "Core exporter",
       "enabled": true,
-      "created_at": "2026-10-27T00:00:00.000Z"
+      "created_at": "2026-10-27T00:00:00.000Z",
+      "sender_ip": "",
+      "verify_sender": false
     },
     {
       "id": 2,
@@ -1833,7 +1835,9 @@
       "sample_rate": 0,
       "description": "IPv6 exporter",
       "enabled": false,
-      "created_at": "2026-10-27T00:00:00.000Z"
+      "created_at": "2026-10-27T00:00:00.000Z",
+      "sender_ip": "2001:db8::20",
+      "verify_sender": true
     }
   ],
   "announcements": [

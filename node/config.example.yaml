@@ -30,7 +30,7 @@ auth:
   node_api_key: "CHANGE_ME"
 
 # Performance tuning (optional, xdp mode only)
-# parse_workers: 4              # parallel packet parse workers (default = NumCPU/2, range 1-16)
+# parse_workers: 4              # parallel packet parse workers (default = NumCPU/2 rounded down, clamped to 1-16)
 # pprof: false                  # enable pprof debug server on 127.0.0.1:6061
 
 

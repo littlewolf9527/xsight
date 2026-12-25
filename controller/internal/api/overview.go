@@ -219,8 +219,12 @@ func totalTimeseries(deps Dependencies) gin.HandlerFunc {
 		if !parseTimeseriesDstIP(c, &filter) {
 			return
 		}
+		if msg := validateTimeseriesRange(filter); msg != "" {
+			errResponse(c, http.StatusBadRequest, msg)
+			return
+		}
 
-		points, err := deps.Store.Stats().QueryTotalTimeseries(c, filter)
+		points, err := deps.Store.Stats().QueryTotalTimeseries(c.Request.Context(), filter)
 		if err != nil {
 			dbError(c, "", err)
 			return

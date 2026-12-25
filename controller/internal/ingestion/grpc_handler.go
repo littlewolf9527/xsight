@@ -8,10 +8,10 @@ import (
 	"net"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 
@@ -36,10 +36,10 @@ type GRPCHandler struct {
 	onStats    StatsCallback
 	onCritical CriticalEventCallback
 
-	// Peer → nodeID mapping (set during Handshake, used by ControlStream)
-	peerNodes   map[string]string // peer address → nodeID
-	peerNodesMu sync.RWMutex
-	handshaked  map[string]struct{} // Successful IDs retained for this process lifetime.
+	nodeLocks   [64]chan struct{}
+	nodeTimeout time.Duration
+	sessionsMu  sync.RWMutex
+	sessions    map[string]map[*nodeSession]struct{}
 
 	// Metrics
 	StatsReceived   atomic.Uint64
@@ -57,31 +57,45 @@ type GRPCHandlerConfig struct {
 }
 
 func NewGRPCHandler(cfg GRPCHandlerConfig) *GRPCHandler {
-	return &GRPCHandler{
-		store:      cfg.Store,
-		nodeState:  cfg.NodeState,
-		samplePool: cfg.SamplePool,
-		onStats:    cfg.OnStats,
-		onCritical: cfg.OnCritical,
-		peerNodes:  make(map[string]string),
-		handshaked: make(map[string]struct{}),
+	h := &GRPCHandler{
+		store:       cfg.Store,
+		nodeState:   cfg.NodeState,
+		samplePool:  cfg.SamplePool,
+		onStats:     cfg.OnStats,
+		onCritical:  cfg.OnCritical,
+		sessions:    make(map[string]map[*nodeSession]struct{}),
+		nodeTimeout: 10 * time.Second,
 	}
-}
-
-// peerAddr extracts the remote address from the gRPC context.
-func peerAddr(ctx context.Context) string {
-	if p, ok := peer.FromContext(ctx); ok {
-		return p.Addr.String()
+	for i := range h.nodeLocks {
+		h.nodeLocks[i] = make(chan struct{}, 1)
 	}
-	return ""
+	return h
 }
 
 // --- 1.2 Handshake ---
 
 func (h *GRPCHandler) Handshake(ctx context.Context, req *pb.NodeHandshake) (*pb.HandshakeResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, h.nodeTimeout)
+	defer cancel()
+	unlock, err := h.LockNode(ctx, req.NodeId)
+	if err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
+	defer unlock()
+
+	s := h.session(ctx)
+	if s != nil {
+		if !s.beginHandshake(req.NodeId) {
+			return &pb.HandshakeResponse{RejectReason: "connection unavailable or bound to another node"}, nil
+		}
+		defer s.endHandshake()
+	}
 	log.Printf("grpc: handshake from node_id=%s interfaces=%v", req.NodeId, req.Interfaces)
 
 	node, err := h.store.Nodes().Get(ctx, req.NodeId)
+	if ctx.Err() != nil {
+		return nil, status.FromContextError(ctx.Err()).Err()
+	}
 	if err != nil {
 		log.Printf("grpc: handshake reject: node %q not found: %v", req.NodeId, err)
 		return &pb.HandshakeResponse{Accepted: false, RejectReason: "node not found"}, nil
@@ -92,13 +106,6 @@ func (h *GRPCHandler) Handshake(ctx context.Context, req *pb.NodeHandshake) (*pb
 	}
 	if !node.Enabled {
 		return &pb.HandshakeResponse{Accepted: false, RejectReason: "node disabled"}, nil
-	}
-
-	// Register peer → nodeID mapping for ControlStream identification
-	if addr := peerAddr(ctx); addr != "" {
-		h.peerNodesMu.Lock()
-		h.peerNodes[addr] = req.NodeId
-		h.peerNodesMu.Unlock()
 	}
 
 	watchConfig, err := h.buildWatchConfig(ctx)
@@ -114,8 +121,6 @@ func (h *GRPCHandler) Handshake(ctx context.Context, req *pb.NodeHandshake) (*pb
 	if mode != "xdp" && mode != "flow" {
 		return &pb.HandshakeResponse{Accepted: false, RejectReason: fmt.Sprintf("invalid mode: %q (must be xdp or flow)", mode)}, nil
 	}
-	_ = h.store.Nodes().UpdateMode(ctx, req.NodeId, mode)
-
 	// Append per-node flow config (only for flow-mode nodes)
 	if mode == "flow" {
 		if err := h.appendFlowConfig(ctx, watchConfig, req.NodeId); err != nil {
@@ -123,6 +128,8 @@ func (h *GRPCHandler) Handshake(ctx context.Context, req *pb.NodeHandshake) (*pb
 			// Continue with handshake but without flow config — node will retry on next connect
 		}
 	}
+
+	_ = h.store.Nodes().UpdateMode(ctx, req.NodeId, mode)
 
 	// If this node has never received a config publish (version=0),
 	// catch it up to the current max version so it can ACK and become synced.
@@ -142,13 +149,16 @@ func (h *GRPCHandler) Handshake(ctx context.Context, req *pb.NodeHandshake) (*pb
 		}
 	}
 
+	if ctx.Err() != nil {
+		return nil, status.FromContextError(ctx.Err()).Err()
+	}
+	if s != nil && !s.bind(req.NodeId) {
+		return &pb.HandshakeResponse{RejectReason: "connection closed or revoked"}, nil
+	}
+	h.nodeState.NoteHandshake(req.NodeId, req.Interfaces)
 	log.Printf("grpc: handshake accepted: node=%s prefixes=%d delivery_version=%d",
 		req.NodeId, len(watchConfig.Prefixes), version)
 
-	h.peerNodesMu.Lock()
-	h.handshaked[req.NodeId] = struct{}{}
-	h.peerNodesMu.Unlock()
-	h.nodeState.NoteHandshake(req.NodeId, req.Interfaces)
 	return &pb.HandshakeResponse{
 		Accepted:               true,
 		WatchConfig:            watchConfig,
@@ -242,11 +252,13 @@ func (h *GRPCHandler) appendFlowConfig(ctx context.Context, wc *pb.WatchConfig, 
 				continue
 			}
 			flc.Sources = append(flc.Sources, &pb.FlowSourceConfig{
-				DeviceIp:   s.DeviceIP,
-				SampleMode: s.SampleMode,
-				SampleRate: int32(s.SampleRate),
-				Name:       s.Name,
-				Enabled:    s.Enabled,
+				DeviceIp:     s.DeviceIP,
+				SenderIp:     s.SenderIP,
+				VerifySender: s.VerifySender,
+				SampleMode:   s.SampleMode,
+				SampleRate:   int32(s.SampleRate),
+				Name:         s.Name,
+				Enabled:      s.Enabled,
 			})
 		}
 		wc.FlowListeners = append(wc.FlowListeners, flc)
@@ -256,16 +268,20 @@ func (h *GRPCHandler) appendFlowConfig(ctx context.Context, wc *pb.WatchConfig, 
 
 // --- 1.3 StatsStream ---
 
-func (h *GRPCHandler) requireHandshake(nodeID, stream string) error {
-	h.peerNodesMu.RLock()
-	_, ok := h.handshaked[nodeID]
-	h.peerNodesMu.RUnlock()
-	if ok {
+func (h *GRPCHandler) requireHandshake(ctx context.Context, nodeID, stream string) error {
+	s := h.session(ctx)
+	h.sessionsMu.RLock()
+	bound := s.activeID()
+	h.sessionsMu.RUnlock()
+	if bound != "" && bound == nodeID {
 		return nil
 	}
 	metrics.GRPCIdentityRejects.WithLabelValues(stream).Inc()
-	log.Printf("WARN grpc: %s rejected node=%s: handshake required", stream, nodeID)
-	return status.Error(codes.Unauthenticated, "handshake required")
+	if bound == "" {
+		log.Printf("WARN grpc: %s rejected node=%s: handshake required", stream, nodeID)
+		return status.Error(codes.Unauthenticated, "handshake required")
+	}
+	return status.Error(codes.PermissionDenied, "node ID does not match connection")
 }
 
 func (h *GRPCHandler) StatsStream(stream grpc.ClientStreamingServer[pb.StatsReport, emptypb.Empty]) error {
@@ -327,7 +343,7 @@ func (h *GRPCHandler) StatsStream(stream grpc.ClientStreamingServer[pb.StatsRepo
 			break
 		}
 
-		if err := h.requireHandshake(msg.NodeId, "stats"); err != nil {
+		if err := h.requireHandshake(stream.Context(), msg.NodeId, "stats"); err != nil {
 			recvErr = err
 			break
 		}
@@ -389,7 +405,7 @@ func (h *GRPCHandler) SampleStream(stream grpc.ClientStreamingServer[pb.SampleBa
 			return err
 		}
 
-		if err := h.requireHandshake(msg.NodeId, "sample"); err != nil {
+		if err := h.requireHandshake(stream.Context(), msg.NodeId, "sample"); err != nil {
 			return err
 		}
 		h.SamplesReceived.Add(uint64(len(msg.Samples)))
@@ -412,7 +428,7 @@ func (h *GRPCHandler) CriticalEventStream(stream grpc.ClientStreamingServer[pb.C
 			return err
 		}
 
-		if err := h.requireHandshake(msg.NodeId, "critical"); err != nil {
+		if err := h.requireHandshake(stream.Context(), msg.NodeId, "critical"); err != nil {
 			return err
 		}
 		h.EventsReceived.Add(1)
@@ -428,17 +444,18 @@ func (h *GRPCHandler) CriticalEventStream(stream grpc.ClientStreamingServer[pb.C
 // --- 1.6 ControlStream ---
 
 func (h *GRPCHandler) ControlStream(stream grpc.BidiStreamingServer[pb.ControlMessage, pb.ControlMessage]) error {
-	// Resolve nodeID from peer address (registered during Handshake).
-	addr := peerAddr(stream.Context())
-	h.peerNodesMu.RLock()
-	nodeID := h.peerNodes[addr]
-	h.peerNodesMu.RUnlock()
-
+	s := h.session(stream.Context())
+	h.sessionsMu.RLock()
+	nodeID := s.activeID()
 	if nodeID != "" {
 		h.nodeState.SetControlStream(nodeID, stream)
-		log.Printf("grpc: control stream opened for node=%s (peer=%s)", nodeID, addr)
+	}
+	h.sessionsMu.RUnlock()
+
+	if nodeID != "" {
+		log.Printf("grpc: control stream opened for node=%s", nodeID)
 	} else {
-		log.Printf("grpc: control stream opened from unknown peer=%s (no prior handshake?)", addr)
+		log.Printf("grpc: control stream opened without handshake")
 	}
 
 	defer func() {
@@ -448,12 +465,6 @@ func (h *GRPCHandler) ControlStream(stream grpc.BidiStreamingServer[pb.ControlMe
 			} else {
 				log.Printf("grpc: control stream closed for node=%s (superseded by a newer stream; state kept)", nodeID)
 			}
-		}
-		// Clean up peer mapping
-		if addr != "" {
-			h.peerNodesMu.Lock()
-			delete(h.peerNodes, addr)
-			h.peerNodesMu.Unlock()
 		}
 	}()
 
@@ -476,17 +487,36 @@ func (h *GRPCHandler) ControlStream(stream grpc.BidiStreamingServer[pb.ControlMe
 				continue
 			}
 
-			ctx := stream.Context()
-			if ack.Success {
-				if err := h.store.Nodes().UpdateACK(ctx, nodeID, int64(ack.DeliveryVersionApplied)); err != nil {
-					log.Printf("grpc: update ACK for node %s: %v", nodeID, err)
-				}
-			} else {
-				log.Printf("grpc: node %s config apply failed: %s", nodeID, ack.ErrorMessage)
-				if err := h.store.Nodes().MarkConfigFailed(ctx, nodeID, int64(ack.DeliveryVersionApplied)); err != nil {
-					log.Printf("grpc: mark config failed for node %s: %v", nodeID, err)
-				}
-			}
+			h.writeACK(stream.Context(), s, nodeID, ack)
+		}
+	}
+}
+
+func (h *GRPCHandler) writeACK(ctx context.Context, s *nodeSession, nodeID string, ack *pb.ConfigAck) {
+	ctx, cancel := context.WithTimeout(ctx, h.nodeTimeout)
+	defer cancel()
+	unlock, err := h.LockNode(ctx, nodeID)
+	if err != nil {
+		log.Printf("grpc: wait to write ACK for node %s: %v", nodeID, err)
+		return
+	}
+	defer unlock()
+
+	h.sessionsMu.RLock()
+	active := s.activeID() == nodeID
+	h.sessionsMu.RUnlock()
+	if !active {
+		return
+	}
+	version := int64(ack.DeliveryVersionApplied)
+	if ack.Success {
+		if err := h.store.Nodes().UpdateACK(ctx, nodeID, version); err != nil {
+			log.Printf("grpc: update ACK for node %s: %v", nodeID, err)
+		}
+	} else {
+		log.Printf("grpc: node %s config apply failed: %s", nodeID, ack.ErrorMessage)
+		if err := h.store.Nodes().MarkConfigFailed(ctx, nodeID, version); err != nil {
+			log.Printf("grpc: mark config failed for node %s: %v", nodeID, err)
 		}
 	}
 }

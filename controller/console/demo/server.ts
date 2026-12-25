@@ -130,16 +130,21 @@ export function createServer(data: Dataset = createData()): Server {
     }
     if (path === '/api/stats/timeseries' || path === '/api/stats/total-timeseries') {
       const prefix = q.get('prefix'), target = q.get('dst_ip'), node = q.get('node_id')
-      if (prefix && !data.prefixes.some(p => p.prefix === prefix)
-        || target && !data.prefixes.some(p => contains(p.prefix, target))
-        || node && !data.nodes.some(n => n.id === node)) return send([])
       const start = q.has('from') ? Date.parse(q.get('from')!) : data.now - 3600000
       const end = q.has('to') ? Date.parse(q.get('to')!) : data.now
       if (!Number.isFinite(start + end) || end < start) return send({ error: 'invalid time range' }, 400)
       const resolution = q.get('resolution') ?? '5min'
+      const [days, span] = resolution === '5s' ? [1, '24h'] : resolution === '1h' ? [400, '400 days'] : [31, '31 days']
+      if (!target && end - start > days * 86400000) {
+        return send({ error: `queries at resolution "${resolution}" are limited to ${span}` }, 400)
+      }
       if (target && !['5s', '5min'].includes(resolution)) {
         return send({ error: "dst_ip resolution must be '5s' or '5min'" }, 400)
       }
+      if (target && end - start > 21600000) return send({ error: 'dst_ip queries are limited to 6h' }, 400)
+      if (prefix && !data.prefixes.some(p => p.prefix === prefix)
+        || target && !data.prefixes.some(p => contains(p.prefix, target))
+        || node && !data.nodes.some(n => n.id === node)) return send([])
       // Go accepts unknown resolutions: recent raw data uses 5s; the healthy older cagg path uses 5min.
       const specs: Record<string, [number, number]> = {
         '5s': [5000, 7200], '5min': [300000, 2000], '1h': [3600000, 1000],
@@ -169,6 +174,7 @@ export function createServer(data: Dataset = createData()): Server {
       const offset = atoi('offset', 0n), from = Date.parse(q.get('from')!), to = Date.parse(q.get('to')!)
       // PostgreSQL rejects a negative OFFSET with 2201X, which the router maps to 400 invalid input.
       if (offset < 0n) return send({ error: 'invalid input' }, 400)
+      if (offset > 100000n) return send({ error: 'offset must not exceed 100000' }, 400)
       const rows = data.attacks.filter(a => (q.get('status') === 'active' ? !a.ended_at
         : q.get('status') === 'expired' ? !!a.ended_at : true)
         && (!q.get('prefix_id') || BigInt(a.prefix_id) === atoi('prefix_id', 0n))
@@ -243,7 +249,8 @@ export function createServer(data: Dataset = createData()): Server {
         interfaces: ['eth0'], capture: [{ interface: 'eth0', upstream_sample_rate: node.mode === 'flow' ? 1000 : 1 }],
         ...(node.mode === 'flow' ? {
           flow_metrics: { decode_errors: 0, unknown_exporter: 0, template_misses: 0, updated_at: node.last_stats_at },
-          source_statuses: data.sources.map(s => ({ device_ip: s.device_ip, active: true,
+          source_statuses: data.sources.map(s => ({ device_ip: s.device_ip, active: true, sender_mismatch: 0,
+            listen_addr: data.listeners.find(l => l.id === s.listener_id)?.listen_address, last_mismatch_ip: '',
             last_seen_at: Math.floor(data.now / 1000) - 5, records_received: 128400000 })),
           listener_statuses: data.listeners.map(l => ({ listen_addr: l.listen_address, protocol_mode: l.protocol_mode,
             records_decoded: 128400000, decode_errors: 0, unknown_exporter: 0, template_misses: 0, source_count: 1 })),
@@ -305,6 +312,9 @@ export function createServer(data: Dataset = createData()): Server {
     }
     if (path === '/api/webhooks') return send([{ id: 1, url: 'https://hooks.example.com/archive',
       events: ['attack_detected', 'attack_expired'], enabled: true }])
+    if (path === '/api/audit-log' && number('offset', 0) > 100000) {
+      return send({ error: 'offset must not exceed 100000' }, 400)
+    }
     if (path === '/api/audit-log') return send(page(data.audit.filter(r => (!q.has('entity_type')
       || r.entity_type === q.get('entity_type')) && (!q.has('user_id') || r.user_id === number('user_id', 0))
       && (!q.has('from') || Date.parse(r.created_at) >= Date.parse(q.get('from')!))

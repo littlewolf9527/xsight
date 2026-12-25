@@ -62,31 +62,11 @@ func runFlowMode(cfg *config.Config) {
 		// Save snapshot (including flow listeners/sources for cold restart recovery)
 		snap := &config.Snapshot{
 			WatchPrefixes:          snapPrefixes,
+			FlowListeners:          snapshotFlowListeners(newFlowCfg),
 			DeliveryVersionApplied: deliveryVersion,
 		}
 		if ht := wc.GetHardThresholds(); ht != nil {
 			snap.HardThresholds = config.SnapshotThresholds{PPS: ht.Pps, BPS: ht.Bps}
-		}
-		for _, lc := range wc.GetFlowListeners() {
-			if !lc.Enabled {
-				continue
-			}
-			sl := config.SnapshotFlowListener{
-				ListenAddress: lc.ListenAddress,
-				ProtocolMode:  lc.ProtocolMode,
-			}
-			for _, sc := range lc.Sources {
-				if !sc.Enabled {
-					continue
-				}
-				sl.Sources = append(sl.Sources, config.SnapshotFlowSource{
-					DeviceIP:   sc.DeviceIp,
-					SampleMode: sc.SampleMode,
-					SampleRate: int(sc.SampleRate),
-					Name:       sc.Name,
-				})
-			}
-			snap.FlowListeners = append(snap.FlowListeners, sl)
 		}
 		if err := config.SaveSnapshot(cfg.NodeID, snap); err != nil {
 			log.Printf("flow: snapshot save error: %v", err)
@@ -111,24 +91,7 @@ func runFlowMode(cfg *config.Config) {
 
 		// Restore flow listeners from snapshot (cold start without Controller)
 		if len(snap.FlowListeners) > 0 {
-			var pbListeners []*pb.FlowListenerConfig
-			for _, sl := range snap.FlowListeners {
-				lc := &pb.FlowListenerConfig{
-					ListenAddress: sl.ListenAddress,
-					ProtocolMode:  sl.ProtocolMode,
-					Enabled:       true,
-				}
-				for _, ss := range sl.Sources {
-					lc.Sources = append(lc.Sources, &pb.FlowSourceConfig{
-						DeviceIp:   ss.DeviceIP,
-						SampleMode: ss.SampleMode,
-						SampleRate: int32(ss.SampleRate),
-						Name:       ss.Name,
-						Enabled:    true,
-					})
-				}
-				pbListeners = append(pbListeners, lc)
-			}
+			pbListeners := restoreFlowListeners(snap.FlowListeners)
 			applyFlowListeners(pbListeners, aggregator, &activeListeners)
 			log.Printf("flow: restored %d listeners from snapshot", len(activeListeners))
 		}
@@ -197,6 +160,58 @@ func runFlowMode(cfg *config.Config) {
 	cancel()
 }
 
+func snapshotFlowListeners(listeners []*pb.FlowListenerConfig) []config.SnapshotFlowListener {
+	var saved []config.SnapshotFlowListener
+	for _, lc := range listeners {
+		if !lc.Enabled {
+			continue
+		}
+		sl := config.SnapshotFlowListener{
+			ListenAddress: lc.ListenAddress,
+			ProtocolMode:  lc.ProtocolMode,
+		}
+		for _, sc := range lc.Sources {
+			if !sc.Enabled {
+				continue
+			}
+			sl.Sources = append(sl.Sources, config.SnapshotFlowSource{
+				DeviceIP:     sc.DeviceIp,
+				SenderIP:     sc.SenderIp,
+				VerifySender: sc.VerifySender,
+				SampleMode:   sc.SampleMode,
+				SampleRate:   int(sc.SampleRate),
+				Name:         sc.Name,
+			})
+		}
+		saved = append(saved, sl)
+	}
+	return saved
+}
+
+func restoreFlowListeners(listeners []config.SnapshotFlowListener) []*pb.FlowListenerConfig {
+	var pbListeners []*pb.FlowListenerConfig
+	for _, sl := range listeners {
+		lc := &pb.FlowListenerConfig{
+			ListenAddress: sl.ListenAddress,
+			ProtocolMode:  sl.ProtocolMode,
+			Enabled:       true,
+		}
+		for _, ss := range sl.Sources {
+			lc.Sources = append(lc.Sources, &pb.FlowSourceConfig{
+				DeviceIp:     ss.DeviceIP,
+				SenderIp:     ss.SenderIP,
+				VerifySender: ss.VerifySender,
+				SampleMode:   ss.SampleMode,
+				SampleRate:   int32(ss.SampleRate),
+				Name:         ss.Name,
+				Enabled:      true,
+			})
+		}
+		pbListeners = append(pbListeners, lc)
+	}
+	return pbListeners
+}
+
 // flowConfigChanged checks if the listener structure (addresses/protocols) changed.
 // Source-only changes return false (handled by updateSourceTables without restart).
 func flowConfigChanged(newCfg []*pb.FlowListenerConfig, active []*flow.Listener) bool {
@@ -247,11 +262,13 @@ func updateSourceTables(newCfg []*pb.FlowListenerConfig, active []*flow.Listener
 				continue
 			}
 			sources = append(sources, flow.SourceConfig{
-				Name:       sc.Name,
-				DeviceIP:   sc.DeviceIp,
-				SampleMode: sc.SampleMode,
-				SampleRate: int(sc.SampleRate),
-				Enabled:    sc.Enabled,
+				Name:         sc.Name,
+				DeviceIP:     sc.DeviceIp,
+				SenderIP:     sc.SenderIp,
+				VerifySender: sc.VerifySender,
+				SampleMode:   sc.SampleMode,
+				SampleRate:   int(sc.SampleRate),
+				Enabled:      sc.Enabled,
 			})
 		}
 		l.UpdateSources(sources)
@@ -278,11 +295,13 @@ func applyFlowListeners(listeners []*pb.FlowListenerConfig, aggregator *flow.Flo
 				continue
 			}
 			sources = append(sources, flow.SourceConfig{
-				Name:       sc.Name,
-				DeviceIP:   sc.DeviceIp,
-				SampleMode: sc.SampleMode,
-				SampleRate: int(sc.SampleRate),
-				Enabled:    sc.Enabled,
+				Name:         sc.Name,
+				DeviceIP:     sc.DeviceIp,
+				SenderIP:     sc.SenderIp,
+				VerifySender: sc.VerifySender,
+				SampleMode:   sc.SampleMode,
+				SampleRate:   int(sc.SampleRate),
+				Enabled:      sc.Enabled,
 			})
 		}
 		l, err := flow.NewListener(flow.ListenerConfig{

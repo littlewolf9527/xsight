@@ -31,6 +31,8 @@ export function target(raw: string) {
 }
 export interface Filters { status: string; dir: string; win: string; q: string; page: number }
 export const PAGE = 50
+// The API rejects offsets above 100000.
+export const MAX_PAGE = 100000 / PAGE + 1
 export function listParams(f: Filters, status: string, now: number, count = false) {
   return { ...(status === 'all' ? {} : { status }), ...(f.dir === 'all' ? {} : { direction: f.dir }),
     ...(status === 'active' && !count ? { sort: 'peak_pps' } : {}),

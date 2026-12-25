@@ -97,7 +97,7 @@ Node 每秒发送一份 `StatsReport`，包含按目的 IP、按源 IP、按前�
 
 ### 摄取
 
-gRPC 处理器只接受已完成握手的 Node ID 发来的报告（见 §6）。报告在每条流的小队列中等待，队列满时丢弃最旧的报告。ring 写入器为每个键每秒存一个数据点；非法前缀或地址被丢弃，并输出限频的告警日志。数据库写入器每 5 秒把 `ts_stats` 刷盘一次；flow 摘要写入 `flow_logs`。节点最近一次上报距今不到 10 秒即视为在线。
+每条 TCP 连接都要先完成握手。gRPC 处理器逐条核对上报中的 Node ID 与该连接绑定的身份（见 §6）。报告在每条流的小队列中等待，队列满时丢弃最旧的报告。ring 写入器为每个键每秒存一个数据点；非法前缀或地址被丢弃，并输出限频的告警日志。数据库写入器每 5 秒把 `ts_stats` 刷盘一次；flow 摘要写入 `flow_logs`。节点最近一次上报距今不到 10 秒即视为在线。
 
 ### 静态阈值
 
@@ -164,7 +164,7 @@ XDP 模式下，分类器根据报文样本细化入向 UDP 攻击的类型（�
 
 1. **启用与阶段。** `on_detected` 匹配 `confirmed`、`type_upgrade` 和 `updated` 事件（运行方式 `once` 忽略 `updated`）；`on_expired` 匹配 `expired` 和 `evicted`。
 2. **运行方式。** `once` 每个攻击每个阶段只运行一次；`retry_until_success` 在后续事件上重试，直到有一次成功；两者被跳过时都记 `already_executed`。`periodic` 还会在每次 `updated` 事件（约每 5 分钟）时运行。
-3. **前置条件。** 全部满足才通过（`precondition_not_matched`）。
+3. **前置条件。** 全部满足才通过（`precondition_not_matched`）。查到空列表时使用旧版 JSONB 条件。查询失败时跳过动作（`precondition_lookup_failed`），原本能走到首个匹配检查的非 Webhook 动作仍占用该类型的名额。攻击结束时，BGP 和 xDrop 查询失败仍按旧版条件判断，保留原有的撤回流程和保持时间。
 4. **模式。** `action_engine.mode: observe` 时跳过所有 xDrop 动作（`mode_observe`）。BGP、Webhook、Shell 不受此闸门约束，两种模式下都会执行。
 5. **执行方式 = 手动。** 静默跳过（不写日志行）；目前没有触发手动动作的入口。
 6. **出向保护。** 出向攻击未结束时，跳过 xDrop 和 BGP（`outbound_block_forbidden`）。
@@ -309,7 +309,7 @@ BGP 路由是共享、带引用计数的资源，在 `bgp_announcements` 中以 
 - **登录限速。** 内存中按 15 分钟窗口计：每个「用户名 + 来源地址」5 次，每个来源地址 20 次，最多跟踪 10,000 个键；超出返回 429 并带 `Retry-After`。来源取 TCP 对端地址，不信任代理头，因此同一 NAT 或反向代理后的客户端共用额度。
 - **审计。** 配置变更及强制移除、孤立路由操作尽力写入 `config_audit_log`；发布路径组装配置或读取节点列表失败时不写，审计写入失败只记日志。手动结束攻击不写审计。Webhook header 值在 API 输出和审计 diff 中遮蔽；xDrop 密钥显示为 `***` 加末 4 位（长度不超过 4 时只显示 `***`）。密码、密码哈希和节点 API 密钥不写入审计。
 - **`/metrics` 不认证**，与其他 Prometheus exporter 相同。请在网络层限制 HTTP 端口。
-- **gRPC 为明文。** Node 不使用 TLS 连接，API Key 以明文发送。握手核对 Node ID + 密钥；之后，统计、样本和事件流只要消息里携带的 Node ID 自 controller 启动以来完成过握手，就会被接受，与连接无关。`ControlStream` 按握手时记录的对端地址识别节点。因此 gRPC 端口只能对可信网络开放，或经 VPN / 隧道访问。
+- **gRPC 为明文。** Node 不使用 TLS，API Key 以明文发送。gRPC 端口只能对可信网络开放，或经 VPN / 隧道访问。握手核对 Node ID、密钥和启用状态，成功后将该 TCP 连接绑定到一个节点。统计、样本和事件流的每条消息都必须匹配该身份，`ControlStream` 也使用同一身份。停用或删除节点会吊销并关闭它的全部连接。重连时必须重新握手。
 - **本机调试端口。** Controller 的 pprof 始终开在 `127.0.0.1:6060`；node 的 pprof 只在 `pprof: true` 时开在 `127.0.0.1:6061`。
 
 ---
@@ -319,7 +319,7 @@ BGP 路由是共享、带引用计数的资源，在 `bgp_announcements` 中以 
 - **手动执行永不运行。** 执行方式为 Manual 的动作被静默跳过；UI 和 API 都没有手动触发入口。
 - **配置键不做严格校验。** 未知或拼错的 YAML 键被静默忽略。`log.level`、`action_engine.xdrop_api`、`action_engine.xdrop_api_key` 和 `bpf.path` 会被读取，但不起作用。
 - **Node 未实现 `CriticalEventStream`。** 下发给节点的按 IP 硬阈值只被保存、不在节点上使用；所有检测都在 controller 中进行。
-- **gRPC 没有 TLS**，上报流信任每条消息中的 Node ID（见 §6）。
+- **gRPC 没有 TLS**，只能在可信网络上使用（见 §6）。握手和各条流必须共用一条 TCP 连接。不支持将同一节点的 RPC 拆到多条后端连接的七层代理。保持连接对应关系的 TCP 转发和隧道不受影响。
 - **未实现 SQLite**，尽管 `database.driver: sqlite` 能通过校验。
 - **XDP 模式只支持 x86_64**，需要 Linux 5.18 及以上。
 - **xDrop 期限。** xSight 从不给 xDrop 规则设置期限。xDrop 尚未提供按持有方的期限时，与其他系统共持同一条规则，可能使对方设置的期限失效。

@@ -15,6 +15,7 @@ import (
 )
 
 const shellWaitDelay = 2 * time.Second
+const shellOutputLimit = 64 << 10
 
 // executeShell executes a shell action using the configured ShellConnector.
 func executeShell(
@@ -115,9 +116,9 @@ func executeShell(
 	}
 
 	// Capture stdout + stderr
-	var outBuf bytes.Buffer
-	cmd.Stdout = &outBuf
-	cmd.Stderr = &outBuf
+	outBuf := NewCappedBuffer(shellOutputLimit)
+	cmd.Stdout = outBuf
+	cmd.Stderr = outBuf
 
 	execLog := &store.ActionExecutionLog{
 		AttackID:      attackDBID,
@@ -137,7 +138,8 @@ func executeShell(
 	execLog.DurationMs = int(time.Since(start).Milliseconds())
 
 	// Truncate output to 1KB
-	output := truncateStr(outBuf.String(), 1024)
+	captured := outBuf.Bytes()
+	output := string(captured[:min(len(captured), 1024)])
 	execLog.ResponseBody = output
 
 	if cmdCtx.Err() != nil {

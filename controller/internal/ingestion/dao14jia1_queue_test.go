@@ -15,6 +15,7 @@ import (
 
 type dao14StatsStream struct {
 	grpc.ServerStream
+	ctx      context.Context
 	messages []*pb.StatsReport
 	at       int
 	before   func(int)
@@ -22,7 +23,7 @@ type dao14StatsStream struct {
 	hold     chan struct{}
 }
 
-func (s *dao14StatsStream) Context() context.Context          { return context.Background() }
+func (s *dao14StatsStream) Context() context.Context          { return s.ctx }
 func (s *dao14StatsStream) SendAndClose(*emptypb.Empty) error { return nil }
 func (s *dao14StatsStream) Recv() (*pb.StatsReport, error) {
 	if s.at == len(s.messages) {
@@ -107,11 +108,12 @@ func TestDao14jia1_Q1(t *testing.T) {
 				}
 				calls <- m.Timestamp
 			}})
-			resp, err := h.Handshake(context.Background(), &pb.NodeHandshake{NodeId: "n1", ApiKey: "dao7-test-key"})
+			ctx := SessionContextForTest(t, h)
+			resp, err := h.Handshake(ctx, &pb.NodeHandshake{NodeId: "n1", ApiKey: "dao7-test-key"})
 			if err != nil || !resp.GetAccepted() {
 				t.Fatalf("handshake=%v err=%v", resp, err)
 			}
-			s := &dao14StatsStream{messages: script, drained: make(chan struct{}), hold: make(chan struct{})}
+			s := &dao14StatsStream{ctx: ctx, messages: script, drained: make(chan struct{}), hold: make(chan struct{})}
 			var beforeHeartbeat time.Time
 			s.before = func(i int) {
 				if i == 1 {

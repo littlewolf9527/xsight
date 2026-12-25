@@ -237,8 +237,12 @@ func feLoadPG(t *testing.T, db *PGStore) {
 			v.ID, v.NodeID, v.ListenAddress, v.ProtocolMode, v.Enabled, v.Description, v.CreatedAt)
 	}
 	for _, v := range feAll(m.sources) {
-		insert("flow_sources", "id,listener_id,name,device_ip,sample_mode,sample_rate,description,enabled,created_at",
-			v.ID, v.ListenerID, v.Name, v.DeviceIP, v.SampleMode, v.SampleRate, v.Description, v.Enabled, v.CreatedAt)
+		var senderIP *string
+		if v.SenderIP != "" {
+			senderIP = &v.SenderIP
+		}
+		insert("flow_sources", "id,listener_id,name,device_ip,sample_mode,sample_rate,description,enabled,created_at,sender_ip,verify_sender",
+			v.ID, v.ListenerID, v.Name, v.DeviceIP, v.SampleMode, v.SampleRate, v.Description, v.Enabled, v.CreatedAt, senderIP, v.VerifySender)
 	}
 	for _, v := range feAll(m.announcements) {
 		insert("bgp_announcements", "id,prefix,route_map,connector_id,status,refcount",
@@ -416,10 +420,7 @@ func feCompare(path string, a, b feResult) string {
 }
 
 const feExpected500 = `[["qh-source-int32-overflow","POST","/api/flow-sources","database error"],
-["qh-source-int32-update-overflow","PUT","/api/flow-sources/9","database error"],
-["qi-user-pw-73","POST","/api/users","hash failed"],
-["qi-user-pw-multibyte","POST","/api/users","hash failed"],
-["qi-user-pw-update-73","PUT","/api/users/9","hash failed"]]`
+["qh-source-int32-update-overflow","PUT","/api/flow-sources/9","database error"]]`
 
 func feApparatus(id, method, path string, status int, raw []byte) (any, error) {
 	var value any
@@ -453,14 +454,10 @@ func TestFEParityApparatus(t *testing.T) {
 		status                 int
 		bad                    bool
 	}{
-		{"qi-user-pw-73", "POST", "/api/users", `{"error":"database error"}`, 500, true},
 		{"qh-source-int32-overflow", "POST", "/api/flow-sources", `{"error":"hash failed"}`, 500, true},
-		{"qi-user-pw-73", "GET", "/api/users", `{"error":"hash failed"}`, 500, true},
-		{"unlisted-step", "POST", "/api/users", `{"error":"hash failed"}`, 500, true},
-		{"qi-user-pw-update-73", "PUT", "/api/users/10", `{"error":"hash failed"}`, 500, true},
-		{"qi-user-pw-73", "POST", "/api/users", `{"error":"hash failed"}`, 500, false},
-		{"qi-user-pw-multibyte", "POST", "/api/users", `{"error":"hash failed"}`, 500, false},
-		{"qi-user-pw-update-73", "PUT", "/api/users/9", `{"error":"hash failed"}`, 500, false},
+		{"qi-user-pw-73", "POST", "/api/users", `{"error":"hash failed"}`, 500, true},
+		{"qi-user-pw-multibyte", "POST", "/api/users", `{"error":"hash failed"}`, 500, true},
+		{"qi-user-pw-update-73", "PUT", "/api/users/9", `{"error":"hash failed"}`, 500, true},
 		{"unlisted-step", "POST", "/api/flow-sources", `{"error":"database error"}`, 500, true},
 		{"qh-source-int32-overflow", "POST", "/api/flow-sources", `{"error":"x"}`, 500, true},
 		{"qh-source-int32-overflow", "GET", "/api/flow-sources", `{"error":"database error"}`, 500, true},

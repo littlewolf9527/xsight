@@ -14,11 +14,12 @@ import (
 
 type q0CaptureStream struct {
 	grpc.ServerStream
+	ctx      context.Context
 	messages []*pb.StatsReport
 	index    int
 }
 
-func (s *q0CaptureStream) Context() context.Context          { return context.Background() }
+func (s *q0CaptureStream) Context() context.Context          { return s.ctx }
 func (s *q0CaptureStream) SendAndClose(*emptypb.Empty) error { return nil }
 func (s *q0CaptureStream) Recv() (*pb.StatsReport, error) {
 	if s.index == len(s.messages) {
@@ -38,7 +39,8 @@ func TestFEQ0_G2_B7_StatsStream(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ns := NewNodeState()
 			h := NewGRPCHandler(GRPCHandlerConfig{Store: &dao7Store{}, NodeState: ns})
-			res, err := h.Handshake(context.Background(), &pb.NodeHandshake{NodeId: "n1", ApiKey: "dao7-test-key", Interfaces: []string{"eth0"}})
+			ctx := SessionContextForTest(t, h)
+			res, err := h.Handshake(ctx, &pb.NodeHandshake{NodeId: "n1", ApiKey: "dao7-test-key", Interfaces: []string{"eth0"}})
 			if err != nil || !res.Accepted {
 				t.Fatalf("handshake=%v err=%v", res, err)
 			}
@@ -48,7 +50,7 @@ func TestFEQ0_G2_B7_StatsStream(t *testing.T) {
 					m.GlobalStats = &pb.GlobalStatsMsg{}
 				}
 			}
-			if err := h.StatsStream(&q0CaptureStream{messages: messages}); err != nil {
+			if err := h.StatsStream(&q0CaptureStream{ctx: ctx, messages: messages}); err != nil {
 				t.Fatal(err)
 			}
 			if got := ns.GetCapture("n1"); !reflect.DeepEqual(got, map[string]uint32{"eth0": 20}) {

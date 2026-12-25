@@ -270,7 +270,7 @@ func TestDao3_T4h_WebhookErrors(t *testing.T) {
 			if tc.code == 400 && rows[0].ErrorMessage != "HTTP 400" {
 				t.Errorf("error=%q want HTTP 400", rows[0].ErrorMessage)
 			}
-			if tc.code == 302 && rows[0].ErrorMessage != "redirect error" && rows[0].ErrorMessage != "transport error" {
+			if tc.code == 302 && rows[0].ErrorMessage != "endpoint returned a redirect (HTTP 302); configure the final URL" {
 				t.Errorf("unsafe redirect error=%q", rows[0].ErrorMessage)
 			}
 			if tc.code == 200 && rows[0].Status != "success" {

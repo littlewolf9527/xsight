@@ -68,7 +68,7 @@ var XDropReconcile = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "xsig
 var EndedSweep = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "xsight_ended_sweep_total", Help: "Ended attack sweep outcomes."}, []string{"kind", "outcome"})
 
 var GRPCIdentityRejects = prometheus.NewCounterVec(
-	prometheus.CounterOpts{Name: "xsight_grpc_identity_rejects_total", Help: "Reports rejected for missing handshake."}, []string{"stream"},
+	prometheus.CounterOpts{Name: "xsight_grpc_identity_rejects_total", Help: "Reports rejected for a missing handshake, a revoked session or a mismatched node ID."}, []string{"stream"},
 )
 var RingEstimatedMemoryBytes = prometheus.NewGauge(prometheus.GaugeOpts{Name: "xsight_ring_estimated_memory_bytes", Help: "Estimated memory for both ring directions."})
 
@@ -115,13 +115,13 @@ var ActionExecutions = prometheus.NewCounterVec(
 // Labels:
 //   - skip_reason: one of SkipReason* enum values in action.engine.go
 //
-// Values: precondition_not_matched, first_match_suppressed, mode_observe,
+// Values: precondition_not_matched, precondition_lookup_failed, first_match_suppressed, mode_observe,
 // manual_override, already_executed, decoder_not_xdrop_compatible,
 // xdrop_anomaly_requires_drop (historical), global_no_target, deprecated_xdrop_api,
 // unknown_action_type, no_connector, connector_disabled, unknown_trigger_phase,
 // stale_generation, incomplete_config, connector_lookup_failed, no_rules_to_unblock,
 // outbound_block_forbidden.
-// Cardinality: bounded by the enum (currently 18 values).
+// Cardinality: bounded by the enum (currently 19 values).
 var ActionSkip = prometheus.NewCounterVec(
 	prometheus.CounterOpts{
 		Name: "xsight_action_skip_total",
@@ -130,10 +130,10 @@ var ActionSkip = prometheus.NewCounterVec(
 	[]string{"skip_reason"},
 )
 
-// PreconditionLookupErrors counts structured lookup errors that fall back to legacy fields.
+// PreconditionLookupErrors counts one failure per action after all allowed attempts.
 var PreconditionLookupErrors = prometheus.NewCounter(prometheus.CounterOpts{
 	Name: "xsight_action_precondition_lookup_errors_total",
-	Help: "Structured precondition lookup errors; evaluation falls back to the legacy preconditions field.",
+	Help: "Total actions whose structured precondition lookup failed after all allowed attempts.",
 })
 
 // ActionQueueEvents exposes producer backpressure and bounded drain failures.

@@ -2,6 +2,8 @@
 
 基础 URL: `http://<host>:8080/api`
 
+`POST /api/login` 的请求体上限为 64 KiB，其他 API 路由在通过鉴权和权限检查后限制为 4 MiB，请求体超过相应上限时返回 HTTP 413，不论是否带 `Content-Length`。
+
 ## 认证
 
 除 `/api/login` 外，所有 `/api/*` 端点都需要以下认证方式之一：
@@ -9,7 +11,7 @@
 - **API Key**: `X-API-Key: <key>` 请求头（在 `config.yaml` 的 `auth.api_key` 中配置）
 - **JWT Bearer**: `Authorization: Bearer <token>` 请求头（通过 `/api/login` 获取）
 
-REST API key 是管理员机器身份。JWT 用户中只有 `admin` 可发送非 GET 请求；`viewer`、旧值 `operator` 及其他角色均只读。被拒绝的写请求在进入业务 handler 前返回 403 `{"error":"admin role required"}`。
+REST API key 是管理员机器身份。JWT 用户中只有 `admin` 可发送非 GET 请求。`viewer`、`operator` 及其他存量角色均只读。被拒绝的写请求在进入业务 handler 前返回 403 `{"error":"admin role required"}`。
 
 非空 `X-API-Key` 优先于 JWT；即使同时带有效 JWT，错误的 key 仍返回 401 `invalid API key`。两个认证头都没有时返回 401 `missing authentication`。
 
@@ -65,8 +67,8 @@ PUT 降级或停用最后一个启用的 `admin`，或 DELETE 删除该账号，
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `username` | string | **必填。** |
-| `password` | string | **必填。** |
-| `role` | string | `admin` 或 `viewer`（默认：`viewer`）。取值不校验：其他字符串照样入库，除 `admin` 外的角色一律只读。 |
+| `password` | string | **必填。** 按 UTF-8 编码计算，长度须为 8–72 字节，包含首尾空白。 |
+| `role` | string | **非必填。** 省略或传空串时默认为 `viewer`。非空值须与 `admin`、`operator` 或 `viewer` 逐字匹配，否则返回 400。 |
 
 创建时不接收 `enabled`，新用户恒为启用。
 
@@ -75,11 +77,13 @@ PUT 降级或停用最后一个启用的 `admin`，或 DELETE 删除该账号，
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `username` | string | 新用户名 |
-| `password` | string | 新密码。修改后该用户已有令牌立即失效；审计记录 `password_changed`。 |
-| `role` | string | `admin` 或 `viewer`（与创建时一样不校验） |
+| `password` | string | 先去除首尾空白，结果为空则沿用旧密码。新密码去除首尾空白后须为 8–72 个 UTF-8 字节。审计记录 `password_changed`。 |
+| `role` | string | 新角色须与 `admin`、`operator` 或 `viewer` 逐字匹配，否则返回 400。也可以原样传回库中现值，包括历史角色。 |
 | `enabled` | bool | 启用/禁用账号 |
 
-空或省略的 `username`、`role`、`password` 沿用旧值；密码先去除首尾空白再哈希。每次成功 PUT（包括 `{}`）都会更新 `updated_at`，使现有令牌失效。
+空或省略的 `username`、`role`、`password` 沿用旧值。每次成功 PUT（包括 `{}`）都会更新 `updated_at`，使现有令牌失效。
+
+创建或更新用户时，新密码长度不合要求会返回 400 `password must be 8-72 bytes`。已有的短密码仍可用于登录。
 
 ---
 
@@ -119,7 +123,7 @@ PUT 降级或停用最后一个启用的 `admin`，或 DELETE 删除该账号，
 ### 节点状态 -- GET /api/nodes/:id/status
 
 <!-- fe-q0:B7 -->
-可选 `interfaces` 列出最近一次已接受握手的网口名；可选 `capture: [{interface, upstream_sample_rate}]` 按网口名升序列出最近上报的采样率；整数 `upstream_sample_rate` 为节点上报值。空网口名不记录。握手接受时整组覆盖 interfaces 并清空 capture；离线后旧值保留到下次握手。空集合省略。
+可选 `interfaces` 列出最近一次已接受握手的网口名；可选 `capture: [{interface, upstream_sample_rate}]` 按网口名升序列出最近上报的采样率；整数 `upstream_sample_rate` 为节点上报值。`capture` 不记录空网口名和超过 64 字节的网口名，每个节点最多保留 256 个；`interfaces` 原样取自握手。握手接受时整组覆盖 interfaces 并清空 capture；离线后旧值保留到下次握手。空集合省略。
 
 **响应**包含：`id`, `mode`, `online`, `config_status`, `delivery_version_current`, `delivery_version_applied`, `drift`, `last_ack_at`, `last_stats_at`, `stats_age_seconds`, `connected_at`, `uptime_seconds`, `flow_metrics`, `source_statuses`, `listener_statuses`。
 
@@ -394,7 +398,7 @@ POST / PUT / DELETE 返回 410，零写入、零审计、零发布；全局 webh
 | GET | `/api/settings/webhook-connectors/:id` | 获取（header 值遮成 `******`） |
 | PUT | `/api/settings/webhook-connectors/:id` | 合并更新：省略字段或标量 `null` 沿用旧值；合并后的 name、URL 不能空。header 值原样回传 `******` 即沿用旧值；若 URL 已改，返回 400 `url changed: header values must be re-entered`。 |
 | DELETE | `/api/settings/webhook-connectors/:id` | 删除（被动作引用时失败） |
-| POST | `/api/settings/webhook-connectors/:id/test` | 发送测试请求。返回 HTTP 200 `{success, status_code}`（`success` = 上游 2xx），或 `{success:false, error}`（错误文案已脱敏）。 |
+| POST | `/api/settings/webhook-connectors/:id/test` | 发送测试请求。返回 HTTP 200 `{success, status_code}`（`success` = 上游 2xx），或 `{success:false, error}`（错误文案已脱敏）。上游返回 3xx 时不跟随，返回 `{success:false, status_code, error}`。 |
 
 **创建/更新字段：**
 
@@ -464,8 +468,9 @@ xDrop `api_key` 读取值为 `***` 加末 4 位；长度不超过 4 时只显示
 | PUT | `/api/settings/bgp-connectors/:id` | 更新 |
 | DELETE | `/api/settings/bgp-connectors/:id` | 删除（被动作引用或有关联的 announcing/active/delayed/withdrawing/failed/orphan 公告时返回 409；预检查询失败返回 500） |
 | POST | `/api/settings/bgp-connectors/:id/test` | 测试 FRR 连通性（`show bgp summary`）；vtysh 期限 25 秒，超时返回 502（`timed out`） |
-| GET | `/api/settings/bgp-connectors/:id/routes` | 显示 BGP RIB；在同一个 25 秒 vtysh 期限内并发查询两个地址族，两者都失败才返回 502 |
+| GET | `/api/settings/bgp-connectors/:id/routes` | 显示 BGP RIB。查找连接器与并发查询 IPv4、IPv6 路由共用 25 秒期限。如果查找连接器时就已超时，返回 **504** `route query timed out`。 |
 
+每个控制器进程最多同时处理两个路由查询，所有连接器共用这两个名额。名额已满时，新请求立即返回 **429**。每个地址族的标准输出和标准错误合计最多保留前 1 MiB。任一地址族的输出被截断时，`output` 末尾会增加一行 `[output truncated to 1 MiB per address family]`。
 
 BGP 测试成功返回 `{ok:true, output}`；任何 vtysh 失败均返回 502 `vtysh failed: …`。路由查询成功返回 `{output}`；两个地址族都失败时返回 502 `vtysh failed: ipv4=… ipv6=…`。
 
@@ -516,6 +521,8 @@ BGP 测试成功返回 `{ok:true, output}`；任何 vtysh 失败均返回 502 `v
 
 逐前缀或逐节点的时序流量数据。
 
+未传 `dst_ip` 时，两个时序接口均按分辨率限制 `to - from` 的跨度。`5s` 最长 24 小时，`1h` 最长 400 天，其他分辨率（包括 `5min` 和未知值）最长 31 天。省略 `to` 或其值被忽略时，按当前时间计算跨度。超限返回 400，范围内的查询仍受返回行数上限约束。
+
 | 参数 | 类型 | 说明 |
 |------|------|------|
 | `prefix` | string | CIDR；对该前缀及其包含的所有被监控子前缀求和。省略或为空 = 全部前缀。非法 CIDR 或主机位不为 0 返回 **400** `invalid input`。 |
@@ -552,7 +559,7 @@ BGP 测试成功返回 `{ok:true, output}`；任何 vtysh 失败均返回 502 `v
 ### GET /api/stats/total-timeseries
 
 <!-- fe-q0:B1-total -->
-接受与 `/api/stats/timeseries` 相同的 `dst_ip` 参数及全部目标查询限制，包括与 `prefix` 互斥、只读原始表、6 小时上限及方向语义。
+本接口适用相同的[分辨率与跨度上限](#get-apistatstimeseries)。传入 `dst_ip` 时适用 `/api/stats/timeseries` 的全部目标查询限制，包括与 `prefix` 互斥、只读原始表、6 小时上限及方向语义。
 
 聚合时序数据：全部前缀和节点，或只取 `node_id` / `prefix` 选中的部分。
 
@@ -610,7 +617,7 @@ BGP 测试成功返回 `{ok:true, output}`；任何 vtysh 失败均返回 502 `v
 | GET | `/api/attacks/:id/sensor-logs` | 获取攻击的 Flow 级传感器日志 |
 | GET | `/api/attacks/:id/mitigation-summary` | 单攻击的缓解聚合视图（v1.2） |
 
-在 `/api/attacks/:id`、`/action-log` 及 mitigation-summary 的 `executions` 中，非空 Webhook `error_message` 缩减为 `HTTP <code>` 或 `webhook error (details redacted)`。`/action-log`、`/sensor-logs`、`/mitigation-summary`、`/expire` 的攻击 ID 非数字时返回 400 `invalid attack id`，不同于攻击详情端点的 404。
+在 `/api/attacks/:id`、`/action-log` 及 mitigation-summary 的 `executions` 中，非空 Webhook `error_message` 缩减为 `HTTP <code>`、`webhook error (details redacted)`，或在上游返回 3xx 时为 `endpoint returned a redirect (HTTP <code>); configure the final URL`。`/action-log`、`/sensor-logs`、`/mitigation-summary`、`/expire` 的攻击 ID 非数字时返回 400 `invalid attack id`，不同于攻击详情端点的 404。
 
 ### 列出攻击 -- GET /api/attacks
 
@@ -629,7 +636,7 @@ BGP 测试成功返回 `{ok:true, output}`；任何 vtysh 失败均返回 502 `v
 | `from` | string | RFC3339；开始时间不早于此刻的攻击。解析不了的值被忽略。 |
 | `to` | string | RFC3339；开始时间不晚于此刻的攻击。解析不了的值被忽略。 |
 | `limit` | int | 每页大小（省略时 50；非数字或 ≤0 时 100；最大 200） |
-| `offset` | int | 分页偏移量 |
+| `offset` | int | 分页偏移量，最大为 100000，超过返回 400。 |
 
 **响应：** `{ "attacks": [...], "total": N }`
 
@@ -793,7 +800,7 @@ Orphan 公告是 `BootstrapBGPOrphans` 在 Controller 启动时扫 FRR 发现、
 | `from` | string | RFC3339 开始时间，含边界。解析不了的值被忽略。带时区偏移时 `+` 要写成 `%2B`，或直接用 `Z` 形式。 |
 | `to` | string | RFC3339 结束时间，含边界。解析不了的值被忽略。 |
 | `limit` | int | 每页大小（省略时 50；非数字或 ≤0 时 100；最大 200，超过按 200） |
-| `offset` | int | 分页偏移量 |
+| `offset` | int | 分页偏移量，最大为 100000，超过返回 400。 |
 
 **响应：** JSON 数组，最新的在前（没有匹配时为 `null`）。不返回总数；要判断有没有下一页，多取一行即可。
 
@@ -883,7 +890,7 @@ Orphan 公告是 `BootstrapBGPOrphans` 在 Controller 启动时扫 FRR 发现、
 
 监听器与数据源创建时恒存 `enabled=true`；PUT 省略 `enabled` 沿用原值。
 
-Listener 与数据源的 PUT 是整体替换，只有省略的 `enabled` 和不可变的归属 ID（`node_id` / `listener_id`）沿用原值。应发送全部字段：省略 `description` 会清空；数据源在 `auto` / `none` 模式省略 `sample_rate` 时存 0，`force` 模式则要求正值，否则返回 400。更新不补创建缺省值：Listener 必须发送 `listen_address` / `protocol_mode`，数据源必须发送 `name` / `device_ip` / `sample_mode`，否则返回 400。
+监听器与数据源的 PUT 是整体替换，例外包括不可变的归属 ID（`node_id` / `listener_id`）、省略的 `enabled` 和下文说明的发送源设置。省略 `description` 会清空。数据源在 `auto` / `none` 模式省略 `sample_rate` 时存 0，`force` 模式则要求正值，否则返回 400。PUT 更新监听器时必须发送 `listen_address` 和 `protocol_mode`，更新数据源时必须发送 `name`、`device_ip` 和 `sample_mode`，缺少必填字段返回 400。
 
 ### Flow 数据源
 
@@ -901,10 +908,20 @@ Listener 与数据源的 PUT 是整体替换，只有省略的 `enabled` 和不�
 |------|------|------|
 | `listener_id` | int | **必填。** 父监听器 |
 | `name` | string | **必填。** 显示名称 |
-| `device_ip` | string | **必填。** 导出器 IP 地址（必须是合法 IP） |
+| `device_ip` | string | **必填。** 导出器 IP 地址。对 sFlow，填写报文内的 agent 地址。 |
+| `sender_ip` | string | 预期的 sFlow UDP 源 IP。POST 省略、传 `null` 或 `""` 时使用 `device_ip`。 |
+| `verify_sender` | bool | 是否校验 sFlow UDP 源地址。POST 省略或传 `null` 时默认为 `true`，传 `false` 关闭校验。 |
 | `sample_mode` | string | `auto`（默认）, `force` 或 `none` |
 | `sample_rate` | int | `sample_mode=force` 时必填（必须 > 0） |
 | `description` | string | 自由文本描述 |
+
+PUT 分别处理两个发送源字段，省略或传 `null` 的字段沿用原值。传 `sender_ip: ""` 清空指定地址，传 `verify_sender: false` 关闭校验。读取时始终返回这两个字段。非空 `sender_ip` 必须是合法的 IPv4 或 IPv6 地址，不能带前缀长度或作用域。IPv4 映射的 IPv6 地址按 IPv4 存储。非法地址返回 400。
+
+新建数据源或修改 `device_ip` 时，同一监听器内的同址重复返回 409，包括同一 IPv6 地址的不同写法。仅当一个地址为 IPv4、另一个为其对应的 IPv4 映射 IPv6 地址时，重复才返回 400。存量冲突保持原样。NetFlow 和 IPFIX 忽略这两个发送源字段。
+
+迁移后存量数据源保持 `verify_sender=false`。老节点即使显示「已同步」也会忽略新字段。请先升级节点或与控制器同时升级，再开启严格校验。UDP 源地址可以伪造，这项校验只能拦住无法伪造预期源地址的发送方。导出器与节点之间仍应使用防火墙或专网隔离。
+
+`GET /api/nodes/:id/status` 返回的 `source_statuses` 中，`listen_addr` 表示监听地址，`sender_mismatch` 是因发送源不符而丢弃的报文数，`last_mismatch_ip` 是最近一次不符的 UDP 源 IP。
 
 ---
 
@@ -933,6 +950,8 @@ HTTP 201，返回：
 以 HTTP 500 报出的数据库故障，多数正文是以 `database error` 结尾的固定文案（部分接口带简短前缀，如 `failed to check template responses: database error`）。少数操作用自己的固定文案：强制移除返回 `force remove failed`，动作更新回滚不完整时会在文案后追加没能回滚的步骤。这些情况下原始错误都只写进 controller 日志。按 URL 里的 ID 读取对象时遇到数据库故障，不少接口会报成 **404** `<对象> not found`，也不记日志，所以单凭 404 不能断定对象不存在。请求因输入问题被数据库拒绝时，多数接口改回固定文案：重复值返回 **409** `already exists`；引用的对象不存在返回 **400** `referenced object not found`（DELETE 时为 **409** `in use`）；违反约束或缺必填值返回 **400** `invalid value`；格式不对的输入（例如解析不了的 CIDR）或负数 `offset` 返回 **400** `invalid input`。把数据库错误转换成这些固定的输入错误响应时，不额外记录错误日志。`GET /api/stats/summary` 查询出错一律返回 500（见上文）。
 
 除 `/api/login` 外，请求体 JSON 绑定失败返回 **400**，正文是校验器的原始文案。未知的 `/api/*` 路径，或已知路径用了不支持的方法，都返回 **404** `{"error":"not found"}`（没有 405）。
+
+新建或更新数据源、更新或删除节点时，如果客户端在写入前断开，请求以 **408** `request canceled` 结束，不会写入任何内容。
 
 ### 冲突（引用保护）
 

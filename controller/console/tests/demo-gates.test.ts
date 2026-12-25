@@ -31,6 +31,17 @@ describe('demo gates', () => {
     }
     console.log('G3 router.go GET=50 covered=50 exclusions=0')
   })
+  it('G3 rejects the same audit offset and time spans as the API', () => {
+    expect(server('/api/audit-log?offset=100000').status).toBe(200)
+    expect(server('/api/audit-log?offset=100001')).toEqual({ status: 400,
+      body: { error: 'offset must not exceed 100000' } })
+    const from = new Date(now - 32 * 86400000).toISOString(), to = new Date(now).toISOString()
+    for (const extra of ['resolution=constructor', 'resolution=5min&node_id=absent']) {
+      expect(server(`/api/stats/total-timeseries?from=${from}&to=${to}&${extra}`).status).toBe(400)
+    }
+    expect(server(`/api/stats/total-timeseries?from=${from}&to=${to}&resolution=5min&dst_ip=192.0.2.10`))
+      .toEqual({ status: 400, body: { error: 'dst_ip queries are limited to 6h' } })
+  })
   it('G3 query filters and authorized page ranges return distinct meaningful samples', () => {
     for (const range of ['15m', '1h', '6h', '24h']) {
       const q = new URLSearchParams({ from: new Date(now - hours(range) * 3600000).toISOString(),

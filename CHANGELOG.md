@@ -1,5 +1,42 @@
 # Changelog
 
+## v1.4.1 — 2026-12-25
+
+### Upgrade notes (read first)
+
+- Upgrade nodes before or together with the controller. v1.4.0 nodes keep working with this controller, but they ignore the new sFlow sender check even though the console shows **Synced**.
+- Two columns are added to `flow_sources` automatically. Existing sources keep accepting sFlow from any sender and are marked **Unverified** on the Flow page; new sources verify the sender by default.
+- Building from source requires Go 1.26.12; with network access, an older Go toolchain downloads it automatically.
+- Webhook and xDrop connectors no longer follow redirects. If a connector test reports a redirect, enter the final URL.
+- Scripts may see new 400 responses: `offset` above 100000, time-series ranges longer than 24 hours (`5s`), 400 days (`1h`) or 31 days (other resolutions), roles other than `admin` / `operator` / `viewer`, new passwords outside 8–72 bytes, and an exporter registered twice as IPv4 and IPv4-mapped IPv6. Oversized request bodies return 413 (64 KiB for login, 4 MiB elsewhere).
+- An L7 proxy that spreads one node's gRPC streams over several TCP connections is not supported. TCP forwarding and tunnels are unaffected.
+
+### Security
+
+- Node reports are accepted only on the connection that completed the handshake, and only for that node. Disabling or deleting a node closes its connections immediately.
+- NetFlow and IPFIX datagrams from unregistered exporters are dropped before decoding, and goflow2 2.2.7 fixes a decoder hang on malformed templates.
+- sFlow sources can verify the UDP sender through `sender_ip` and `verify_sender`. A sender that can spoof the expected address still passes, so keep exporter traffic on a trusted network.
+- HTTP request bodies, slow uploads and idle connections are bounded; responses carry content security policy, frame, referrer and nosniff headers.
+- xDrop connector tests and delivery queries no longer echo the connector key or URL from upstream errors.
+- Dependencies are updated; `govulncheck` reports no findings for the controller or the node.
+
+### Changed
+
+- When an action's preconditions cannot be loaded, the action is skipped with `precondition_lookup_failed` after one immediate retry instead of falling back to the legacy field. BGP and xDrop releases at the end of an attack are unaffected.
+- **Unknown exporters** counts datagrams rejected before decoding, not the records or samples inside them.
+- After a source is registered or re-enabled, NetFlow v9 / IPFIX records appear once the exporter resends its template; in `auto` sampling the multiplier is 1 until the sampling rate is resent.
+- BGP route queries run at most two at a time per controller (429 beyond that) and return up to 1 MiB per address family.
+- Time-series, attack and audit queries stop when the client disconnects.
+
+### Fixes
+
+- Response actions no longer call a disabled webhook connector (`connector_disabled`).
+- Nodes with 34 or more logical CPUs start without an explicit `parse_workers`; the default is now clamped to 1–16.
+- Rebuilding a flow listener no longer leaves a background task running.
+- Shell action output is bounded while the command is running.
+- The **Sample mode** labels on the flow source form no longer wrap in Chinese.
+- The interface list kept for a node is limited to 256 names of up to 64 bytes.
+
 ## v1.4.0 — 2026-10-31
 
 ### Upgrade notes (read first)

@@ -22,6 +22,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -114,9 +115,14 @@ func dao7New(t *testing.T, interceptor grpc.StreamServerInterceptor) *dao7Fixtur
 	if err := metrics.Register(f.reg, s, &tracker.Tracker{}); err != nil {
 		t.Fatal(err)
 	}
-	f.s = NewServer(f.h)
-	// Production NewServer stays unchanged; intercept only the test server.
-	f.s.grpcServer = grpc.NewServer(grpc.UnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+	peerAddr := func(ctx context.Context) string {
+		p, ok := peer.FromContext(ctx)
+		if !ok {
+			return ""
+		}
+		return p.Addr.String()
+	}
+	f.s = newServer(f.h, grpc.UnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
 		f.peers <- peerAddr(ctx)
 		return next(ctx, req)
 	}), grpc.StreamInterceptor(func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, next grpc.StreamHandler) error {
@@ -126,7 +132,6 @@ func dao7New(t *testing.T, interceptor grpc.StreamServerInterceptor) *dao7Fixtur
 		}
 		return next(srv, ss)
 	}))
-	pb.RegisterXSightServiceServer(f.s.grpcServer, f.h)
 	served := make(chan struct{})
 	go func() { defer close(served); _ = f.s.grpcServer.Serve(f.lis) }()
 	t.Cleanup(func() { f.s.grpcServer.Stop(); <-served; f.pool.Close() })
@@ -233,10 +238,14 @@ func (f *dao7Fixture) accept(t *testing.T, c pb.XSightServiceClient, i int) {
 }
 func dao7Reject(t *testing.T, c pb.XSightServiceClient, i int, id string) {
 	t.Helper()
+	dao7RejectCode(t, c, i, id, codes.Unauthenticated)
+}
+func dao7RejectCode(t *testing.T, c pb.XSightServiceClient, i int, id string, want codes.Code) {
+	t.Helper()
 	s, cancel := dao7Stream(t, c, i, id)
 	defer cancel()
-	if err := s.RecvMsg(&emptypb.Empty{}); status.Code(err) != codes.Unauthenticated {
-		t.Errorf("%s close code=%v want Unauthenticated (err=%v)", dao7Streams[i], status.Code(err), err)
+	if err := s.RecvMsg(&emptypb.Empty{}); status.Code(err) != want {
+		t.Errorf("%s close code=%v want %v (err=%v)", dao7Streams[i], status.Code(err), want, err)
 	}
 }
 
@@ -271,7 +280,7 @@ func TestDao7yi_I2_Impersonation(t *testing.T) {
 			_, c := f.dial(t)
 			dao7Handshake(t, c)
 			before := f.rejects(t)
-			dao7Reject(t, c, i, "n2")
+			dao7RejectCode(t, c, i, "n2", codes.PermissionDenied)
 			f.expectCounts(t, [3]int64{})
 			after := f.rejects(t)
 			if after[i]-before[i] != 1 {
@@ -312,8 +321,8 @@ func TestDao7yi_I2_ImpersonationAfterAcceptedMessage(t *testing.T) {
 			if err := s.SendMsg(unknownReports[i]); err != nil {
 				t.Fatalf("%s second message send: %v", name, err)
 			}
-			if err := s.RecvMsg(&emptypb.Empty{}); status.Code(err) != codes.Unauthenticated {
-				t.Errorf("%s second message close code=%v want Unauthenticated (err=%v)", name, status.Code(err), err)
+			if err := s.RecvMsg(&emptypb.Empty{}); status.Code(err) != codes.PermissionDenied {
+				t.Errorf("%s second message close code=%v want PermissionDenied (err=%v)", name, status.Code(err), err)
 			}
 			f.expectCounts(t, wantCalls)
 			if name == "stats" && !f.h.nodeState.LastStatsAt("n2").IsZero() {
@@ -355,13 +364,14 @@ func TestDao7yi_I4_TransportRebuild(t *testing.T) {
 	}
 	_, c2 := f.dial(t)
 	before := f.rejects(t)
-	f.accept(t, c2, 0)
+	dao7Reject(t, c2, 0, "n1")
 	addr2 := <-f.peers
 	if addr1 == addr2 || addr1 == "" || addr2 == "" {
 		t.Fatalf("peer addresses must differ: P1=%q P2=%q", addr1, addr2)
 	}
 	t.Logf("server peer P1=%s P2=%s", addr1, addr2)
-	f.expectCounts(t, [3]int64{1, 0, 0})
+	f.expectCounts(t, [3]int64{})
+	before[0]++
 	if after := f.rejects(t); after != before {
 		t.Errorf("rejects changed: %v -> %v", before, after)
 	}

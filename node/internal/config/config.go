@@ -66,6 +66,10 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
+func defaultParseWorkers(cpus int) int {
+	return min(16, max(1, cpus/2))
+}
+
 func (c *Config) validate() error {
 	if c.NodeID == "" {
 		return fmt.Errorf("node_id is required")
@@ -120,10 +124,7 @@ func (c *Config) validate() error {
 			c.BPF.MaxEntries = 1000000
 		}
 		if c.ParseWorkers == 0 {
-			c.ParseWorkers = runtime.NumCPU() / 2
-			if c.ParseWorkers < 1 {
-				c.ParseWorkers = 1
-			}
+			c.ParseWorkers = defaultParseWorkers(runtime.NumCPU())
 		}
 		if c.ParseWorkers < 1 || c.ParseWorkers > 16 {
 			return fmt.Errorf("parse_workers must be 1-16, got %d", c.ParseWorkers)

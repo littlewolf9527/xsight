@@ -23,6 +23,8 @@ export function auditTime(raw = ''): number | null {
     || date.getHours() !== h || date.getMinutes() !== min || date.getSeconds() !== sec) return NaN
   return date.getTime()
 }
+// The API rejects offsets above 100000.
+export const AUDIT_MAX_PAGE = 100000 / 50 + 1
 export function auditQuery(filters: AuditFilters, page: number) {
   const q = new URLSearchParams()
   if (filters.entity_type) q.set('entity_type', filters.entity_type)

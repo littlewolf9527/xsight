@@ -416,6 +416,15 @@ describe('G-a11y table and remaining components', () => {
     await w.setProps({ total: undefined, hasNext: false })
     expect(w.findAll('button')).toHaveLength(2)
     expect(w.findAll('button')[1]!.attributes('disabled')).toBeDefined()
+    await w.setProps({ hasNext: true, maxPage: 1 })
+    expect(w.findAll('button')[1]!.attributes('disabled')).toBeDefined()
+    expect(w.text()).toContain('请缩小筛选范围')
+    await w.setProps({ total: 41, maxPage: 2, modelValue: 2 })
+    expect(w.findAll('button').map(b => b.text()).filter(s => /^\d+$/.test(s))).toEqual(['1', '2'])
+    expect(w.findAll('button').at(-1)!.attributes('disabled')).toBeDefined()
+    expect(w.text()).toContain('请缩小筛选范围')
+    await w.setProps({ total: 40 })
+    expect(w.text()).not.toContain('请缩小筛选范围')
   })
 
   it('XPassword switches two static inputs and preserves value', async () => {

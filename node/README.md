@@ -57,6 +57,10 @@ Flow record in (sFlow/NetFlow/IPFIX over UDP)
 
 Configure flow listeners and sources as an admin on the Controller Web UI’s **Flow** page (DETECTION → Flow; title: Flow configuration), using Add Listener and Add source, rather than in the local config file.
 
+For sFlow, register the agent IP as the device IP. With sender verification enabled, the node checks the UDP source against `sender_ip` or, if blank, the device IP. It drops mismatches before decoding and reports the count and last mismatched IP per source. NetFlow and IPFIX continue to use the UDP source alone.
+
+Upgrade nodes before or alongside the controller, then enable verification. Older nodes ignore the new settings even when the console says **Synced**. A sender that can spoof the expected UDP source IP can still pass verification. Isolate exporter traffic with a firewall or a private network between exporters and nodes.
+
 ## gRPC Streams
 
 The Node is a **gRPC client** that connects to the Controller. It exposes no REST API; besides optional pprof, Flow mode binds UDP flow-listener ports configured by the controller. Three streams are used; `CriticalEventStream` is reserved in the protocol but not opened:
@@ -70,14 +74,14 @@ The Node is a **gRPC client** that connects to the Controller. It exposes no RES
 
 See [API.md](API.md) for full gRPC message type documentation.
 
-**Security:** the gRPC link is plaintext and the Controller accepts statistics by the `node_id` in each message after that node's first successful handshake, so run Nodes and the Controller only on a trusted network or inside an encrypted tunnel. See [API.md — Security Considerations](API.md#security-considerations).
+**Security:** the gRPC link is plaintext, including the node's API key, so run Nodes and the Controller only on a trusted network or inside an encrypted tunnel. See [API.md — Security Considerations](API.md#security-considerations).
 
 ## Build
 
 The Node is built for **Linux x86_64** in both modes (bpf2go runs with `-target amd64`). Requirements:
 
 - Linux 5.18+ to run XDP mode (the XDP program uses `bpf_xdp_load_bytes`); verified on Debian 13 / kernel 6.12
-- Go 1.24+, `clang`, `llvm-strip`, `bpftool` and libbpf headers (e.g. `libbpf-dev`)
+- Go 1.26+, `clang`, `llvm-strip`, `bpftool` and libbpf headers (e.g. `libbpf-dev`)
 - `bpf/vmlinux.h`, which is not in the repository. Generate it on a host with BTF:
 
 ```bash
@@ -135,7 +139,7 @@ process lifetime.
 
 Before the first start, register the node on the Controller (Web UI **Nodes → Add Node** or `POST /api/nodes`; select Mode = Flow for Flow nodes) with its `node_id` and an API key. `auth.node_api_key` must be that same key; it is not the Controller's REST `auth.api_key`. Unregistered nodes are rejected with `node not found`, a wrong key with `invalid api_key`.
 
-In XDP mode, hosts with more than 32 CPU cores must explicitly set `parse_workers` (1–16).
+In XDP mode, `parse_workers` defaults to half the logical CPU count, rounded down and clamped to 1–16. You can set it explicitly to any integer from 1 to 16.
 
 Copy `config.example.yaml` and edit:
 
@@ -160,7 +164,7 @@ auth:
   node_api_key: "CHANGE_ME"    # the key registered for this node_id on the Controller
 
 # Optional tuning (xdp mode only)
-# parse_workers: 4             # default = NumCPU/2, range 1-16
+# parse_workers: 4             # default = NumCPU/2 rounded down, clamped to 1-16
 # pprof: false                 # pprof on 127.0.0.1:6061
 ```
 

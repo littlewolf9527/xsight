@@ -32,6 +32,28 @@ describe('r1 mock handler parity', () => {
     const result = mockReply('/api/stats/timeseries?' + query)
     expect(result.body.map((p: any) => p.time)).toEqual(expected)
   })
+  it.each([['5s', 1, 7200, '24h'], ['5min', 31, 2000, '31 days'], ['1h', 400, 1000, '400 days']] as const)(
+    'timeseries at %s is bounded to %i days and %i rows', (resolution, days, rows, span) => {
+      const to = Date.parse('2026-10-28T12:00:00Z')
+      const at = (ms: number) => mockReply('/api/stats/total-timeseries?' + new URLSearchParams({ resolution,
+        from: new Date(to - days * 86400000 - ms).toISOString(), to: new Date(to).toISOString() }))
+      expect(at(0).body).toHaveLength(rows)
+      expect(at(1000)).toMatchObject({ status: 400,
+        body: { error: `queries at resolution "${resolution}" are limited to ${span}` } })
+    })
+  it('timeseries applies the dst_ip limit when the end time defaults to now', () => {
+    const now = Date.parse('2026-10-28T12:00:00Z')
+    expect(mockReply('/api/stats/timeseries?resolution=5min&dst_ip=192.0.2.10&from=2026-10-28T05:00:00Z', 'normal', now).status)
+      .toBe(400)
+  })
+  it('timeseries checks the span before empty data and bounds dst_ip on both endpoints', () => {
+    const range = 'to=2026-10-28T12:00:00Z&resolution=5s&from='
+    expect(mockReply('/api/stats/total-timeseries?' + range + '2026-10-27T11:59:59Z', 'empty').status).toBe(400)
+    for (const path of ['timeseries', 'total-timeseries']) {
+      expect(mockReply(`/api/stats/${path}?${range}2026-10-28T05:00:00Z&dst_ip=192.0.2.10`))
+        .toEqual({ status: 400, body: { error: 'dst_ip queries are limited to 6h' } })
+    }
+  })
   it.each([
     { attack_id: '1' }, { attack_id: 0 }, { action_id: 11.5 }, { action_id: 0 },
     { connector_id: '1' }, { connector_id: 0 }, { external_rule_id: 123 }, { external_rule_id: '' },

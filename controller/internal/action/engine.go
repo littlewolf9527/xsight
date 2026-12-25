@@ -25,11 +25,12 @@ import (
 // Mitigations UI, operator debugging) read these to explain why a given attack
 // did not trigger a particular action.
 const (
-	SkipReasonPreconditionNotMatched = "precondition_not_matched"
-	SkipReasonFirstMatchSuppressed   = "first_match_suppressed"
-	SkipReasonModeObserve            = "mode_observe"
-	SkipReasonManualOverride         = "manual_override"
-	SkipReasonAlreadyExecuted        = "already_executed"
+	SkipReasonPreconditionNotMatched   = "precondition_not_matched"
+	SkipReasonPreconditionLookupFailed = "precondition_lookup_failed"
+	SkipReasonFirstMatchSuppressed     = "first_match_suppressed"
+	SkipReasonModeObserve              = "mode_observe"
+	SkipReasonManualOverride           = "manual_override"
+	SkipReasonAlreadyExecuted          = "already_executed"
 	// SkipReasonDecoderNotSupported: attack's decoder_family is an L3
 	// aggregate (e.g. `ip`, `ip_other`) that has no clean mapping to xDrop's
 	// L4 filter semantics. xDrop is gated at dispatch for these decoders to
@@ -1251,9 +1252,14 @@ func (e *Engine) HandleEvent(event tracker.AttackEvent) {
 		return
 	}
 	ended := event.Type == "expired" || event.Type == "evicted"
-	if ended {
-		defer func() { go e.sweepEndedAttack(event.DBID) }()
+	sweepPending := ended
+	startSweep := func() {
+		if sweepPending {
+			sweepPending = false
+			go e.sweepEndedAttack(event.DBID)
+		}
 	}
+	defer startSweep()
 
 	// Find the response associated with this attack
 	// Priority: rule-level response_id → template-level response_id
@@ -1315,6 +1321,56 @@ func (e *Engine) HandleEvent(event tracker.AttackEvent) {
 	// Webhook actions always all execute (multi-channel notification).
 	// Actions are already sorted by (trigger_phase, priority) from DB query.
 	firstMatchTypes := map[string]bool{} // tracks which types already matched
+	deadline, _ := ctx.Deadline()
+	var retryFailed bool
+	var retrySpent time.Duration
+	type lookupFailure struct {
+		act    store.ResponseAction
+		detail string
+	}
+	var lookupFailures []lookupFailure
+	passesPreconditions := func(act store.ResponseAction) bool {
+		structured, err := e.store.Preconditions().List(ctx, act.ID)
+		if err != nil && !ended && !retryFailed && retrySpent < time.Second && time.Until(deadline) >= 5*time.Second {
+			firstErr := err
+			start := time.Now()
+			retryCtx, stop := context.WithTimeout(ctx, min(500*time.Millisecond, time.Second-retrySpent))
+			structured, err = e.store.Preconditions().List(retryCtx, act.ID)
+			stop()
+			retrySpent += time.Since(start)
+			if err != nil {
+				retryFailed = true
+				err = fmt.Errorf("%w (first attempt: %w)", err, firstErr)
+			}
+		}
+		if err != nil {
+			metrics.PreconditionLookupErrors.Inc()
+			// The end sweep cannot preserve hold times or release announcing routes.
+			if ended && (act.ActionType == store.ActionTypeBGP || act.ActionType == store.ActionTypeXDrop) {
+				log.Printf("ERROR action: preconditions lookup action=%d attack=%d: %v; falling back to legacy preconditions", act.ID, attack.ID, err)
+				structured = nil
+			} else {
+				log.Printf("ERROR action: preconditions lookup action=%d attack=%d: %v", act.ID, attack.ID, err)
+				if e.canReserveFirstMatch(ctx, event, act, ended) {
+					firstMatchTypes[act.ActionType] = true
+				}
+				detail := "precondition lookup failed"
+				var state interface{ SQLState() string }
+				if errors.As(err, &state) {
+					if code := state.SQLState(); sqlStateCode.MatchString(code) {
+						detail += " (SQLSTATE " + code + ")"
+					}
+				}
+				lookupFailures = append(lookupFailures, lookupFailure{act, detail})
+				return false
+			}
+		}
+		if ok, reason := checkAllPreconditions(structured, act, attack, prefixStr, getFA); !ok {
+			writeSkipLog(ctx, e.store, event.DBID, act, resp.Name, "", SkipReasonPreconditionNotMatched, reason)
+			return false
+		}
+		return true
+	}
 
 	for _, act := range actions {
 		var dedup *onceKey
@@ -1358,8 +1414,7 @@ func (e *Engine) HandleEvent(event tracker.AttackEvent) {
 				dedup = &k
 			}
 			// Preconditions: lazy-load FlowAnalysis if any flow-dependent attribute exists
-			if ok, failedReason := e.checkAllPreconditions(ctx, act, attack, prefixStr, getFA); !ok {
-				writeSkipLog(ctx, e.store, event.DBID, act, resp.Name, "", SkipReasonPreconditionNotMatched, failedReason)
+			if !passesPreconditions(act) {
 				continue
 			}
 			if act.RunMode == store.RunModeOnce {
@@ -1384,8 +1439,7 @@ func (e *Engine) HandleEvent(event tracker.AttackEvent) {
 			if !policyMatchesEvent(act.ExecutionPolicy, event.Type) {
 				continue
 			}
-			if ok, failedReason := e.checkAllPreconditions(ctx, act, attack, prefixStr, getFA); !ok {
-				writeSkipLog(ctx, e.store, event.DBID, act, resp.Name, "", SkipReasonPreconditionNotMatched, failedReason)
+			if !passesPreconditions(act) {
 				continue
 			}
 			busy := false
@@ -1486,6 +1540,16 @@ func (e *Engine) HandleEvent(event tracker.AttackEvent) {
 
 	// Always fire global webhooks regardless of response actions
 	go e.sendGlobalWebhooks(event)
+	startSweep()
+
+	// Slow log writes must not delay dispatch or shift the start of a hold period.
+	if len(lookupFailures) > 0 {
+		logCtx, stop := context.WithTimeout(context.Background(), time.Second)
+		defer stop()
+		for _, failure := range lookupFailures {
+			writeSkipLog(logCtx, e.store, event.DBID, failure.act, resp.Name, "", SkipReasonPreconditionLookupFailed, failure.detail)
+		}
+	}
 }
 
 // phaseMatchesEvent checks if a v2 trigger_phase + run_mode matches the tracker event type.
@@ -1521,21 +1585,37 @@ func policyMatchesEvent(policy, eventType string) bool {
 	return false
 }
 
-// checkAllPreconditions checks preconditions against the attack context.
-// If structured preconditions exist in DB, they are authoritative and legacy JSONB is ignored.
-// If no structured preconditions exist, falls back to legacy JSONB evaluation.
-// getFA is a lazy loader for FlowAnalysis — only called if a flow-dependent attribute is encountered.
-// checkAllPreconditions returns (ok, failedDescription). When ok=false,
-// failedDescription is a short human-readable reason (e.g. "domain eq internal_ip failed")
-// suitable for action_execution_log.error_message. When ok=true, failedDescription is empty.
-func (e *Engine) checkAllPreconditions(ctx context.Context, act store.ResponseAction, attack *store.Attack, prefixStr string, getFA func() *FlowAnalysis) (bool, string) {
-	// Try structured preconditions from DB
-	structured, err := e.store.Preconditions().List(ctx, act.ID)
-	if err != nil {
-		log.Printf("ERROR action: preconditions lookup action=%d attack=%d: %v; falling back to legacy preconditions", act.ID, attack.ID, err)
-		metrics.PreconditionLookupErrors.Inc()
+var sqlStateCode = regexp.MustCompile(`^[0-9A-Z]{5}$`)
+
+// After a lookup failure, reserve only a slot the action could have reached.
+// The v2 retry_until_success gate has already run before the lookup.
+func (e *Engine) canReserveFirstMatch(ctx context.Context, event tracker.AttackEvent, act store.ResponseAction, ended bool) bool {
+	if act.ActionType == store.ActionTypeWebhook || act.Execution == store.ExecutionManual {
+		return false
 	}
-	if err == nil && len(structured) > 0 {
+	if (act.ActionType == store.ActionTypeXDrop || act.ActionType == store.ActionTypeXDropAPI) && e.mode != "auto" {
+		return false
+	}
+	if !ended && event.Attack.Direction == "sends" && (act.ActionType == store.ActionTypeXDrop || act.ActionType == store.ActionTypeBGP) {
+		return false
+	}
+	if act.TriggerPhase != "" {
+		if act.RunMode != store.RunModeOnce {
+			return true
+		}
+		return !e.onceInFlight(onceKey{event.DBID, act.ID, act.TriggerPhase}) &&
+			!alreadyExecutedV2(ctx, e.store, event.DBID, act.ID, act.TriggerPhase)
+	}
+	switch act.ExecutionPolicy {
+	case "once_on_enter", "once_on_exit", "retry_until_success":
+		return !e.onceInFlight(onceKey{event.DBID, act.ID, act.ExecutionPolicy}) &&
+			!shouldSkip(ctx, e.store, event.DBID, act.ID, act.ExecutionPolicy)
+	}
+	return true
+}
+
+func checkAllPreconditions(structured []store.ActionPrecondition, act store.ResponseAction, attack *store.Attack, prefixStr string, getFA func() *FlowAnalysis) (bool, string) {
+	if len(structured) > 0 {
 		// Structured preconditions exist — they are the single source of truth
 		for _, p := range structured {
 			if !evaluateStructuredPrecondition(p, attack, prefixStr, getFA) {
@@ -1928,6 +2008,11 @@ func (e *Engine) executeAction(ctx context.Context, event tracker.AttackEvent, a
 				execLog.Status = "failed"
 				execLog.ErrorMessage = safeWebhookError(0, err)
 				log.Printf("action: %s", execLog.ErrorMessage)
+			} else if !wc.Enabled {
+				execLog.ConnectorName = wc.Name
+				execLog.Status = "skipped"
+				execLog.ErrorMessage = "webhook connector disabled"
+				recordSkip(execLog, SkipReasonConnectorDisabled)
 			} else {
 				execLog.ConnectorName = wc.Name
 				start := time.Now()

@@ -100,6 +100,7 @@
         "qh-source-inet-duplicate",
         "qh-source-cidr",
         "qh-source-leading-zero",
+        "qh-source-mapped-alias",
         "qh-source-embedded",
         "qh-source-force",
         "qh-source-none",
@@ -4727,6 +4728,8 @@
         "listener_id": 2,
         "name": "Parity IPv4",
         "device_ip": "192.0.2.1",
+        "sender_ip": "",
+        "verify_sender": true,
         "sample_mode": "auto",
         "sample_rate": 1000,
         "description": " source "
@@ -4741,6 +4744,8 @@
         "form": {
           "name": "Parity IPv4",
           "device_ip": "192.0.2.1",
+          "sender_ip": "",
+          "verify_sender": true,
           "sample_mode": "auto",
           "sample_rate": 1000,
           "description": " source ",
@@ -4759,6 +4764,8 @@
         "listener_id": 2,
         "name": "Parity IPv4",
         "device_ip": "2001:DB8::1",
+        "sender_ip": "",
+        "verify_sender": true,
         "sample_mode": "auto",
         "sample_rate": 1000,
         "description": " source "
@@ -4773,6 +4780,8 @@
         "form": {
           "name": "Parity IPv4",
           "device_ip": "2001:DB8::1",
+          "sender_ip": "",
+          "verify_sender": true,
           "sample_mode": "auto",
           "sample_rate": 1000,
           "description": " source ",
@@ -4791,6 +4800,8 @@
         "listener_id": 2,
         "name": "Parity IPv4",
         "device_ip": "2001:db8:0:0:0:0:0:1",
+        "sender_ip": "",
+        "verify_sender": true,
         "sample_mode": "auto",
         "sample_rate": 1000,
         "description": " source "
@@ -4805,6 +4816,8 @@
         "form": {
           "name": "Parity IPv4",
           "device_ip": "2001:db8:0:0:0:0:0:1",
+          "sender_ip": "",
+          "verify_sender": true,
           "sample_mode": "auto",
           "sample_rate": 1000,
           "description": " source ",
@@ -4823,6 +4836,8 @@
         "listener_id": 2,
         "name": "Parity IPv4",
         "device_ip": "192.0.2.1/32",
+        "sender_ip": "",
+        "verify_sender": true,
         "sample_mode": "auto",
         "sample_rate": 1000,
         "description": " source "
@@ -4837,6 +4852,8 @@
         "form": {
           "name": "Parity IPv4",
           "device_ip": "192.0.2.1/32",
+          "sender_ip": "",
+          "verify_sender": true,
           "sample_mode": "auto",
           "sample_rate": 1000,
           "description": " source ",
@@ -4855,6 +4872,8 @@
         "listener_id": 2,
         "name": "Parity IPv4",
         "device_ip": "192.0.2.01",
+        "sender_ip": "",
+        "verify_sender": true,
         "sample_mode": "auto",
         "sample_rate": 1000,
         "description": " source "
@@ -4869,6 +4888,44 @@
         "form": {
           "name": "Parity IPv4",
           "device_ip": "192.0.2.01",
+          "sender_ip": "",
+          "verify_sender": true,
+          "sample_mode": "auto",
+          "sample_rate": 1000,
+          "description": " source ",
+          "enabled": true,
+          "listener_id": 2
+        }
+      }
+    },
+    {
+      "id": "qh-source-mapped-alias",
+      "site": "views/flow/data.ts",
+      "why": "IPv4-mapped spelling of a registered exporter is 400 and consumes no id",
+      "method": "POST",
+      "path": "/api/flow-sources",
+      "body": {
+        "listener_id": 2,
+        "name": "Parity IPv4",
+        "device_ip": "::ffff:192.0.2.1",
+        "sender_ip": "",
+        "verify_sender": true,
+        "sample_mode": "auto",
+        "sample_rate": 1000,
+        "description": " source "
+      },
+      "reads": [
+        "/api/flow-listeners?node_id=flow-b",
+        "/api/flow-listeners/2",
+        "/api/flow-sources/3"
+      ],
+      "builder": {
+        "fn": "sourceBody",
+        "form": {
+          "name": "Parity IPv4",
+          "device_ip": "::ffff:192.0.2.1",
+          "sender_ip": "",
+          "verify_sender": true,
           "sample_mode": "auto",
           "sample_rate": 1000,
           "description": " source ",
@@ -4887,6 +4944,8 @@
         "listener_id": 2,
         "name": "Parity IPv4",
         "device_ip": "2001:db8::192.0.2.1",
+        "sender_ip": "",
+        "verify_sender": true,
         "sample_mode": "auto",
         "sample_rate": 1000,
         "description": " source "
@@ -4901,6 +4960,8 @@
         "form": {
           "name": "Parity IPv4",
           "device_ip": "2001:db8::192.0.2.1",
+          "sender_ip": "",
+          "verify_sender": true,
           "sample_mode": "auto",
           "sample_rate": 1000,
           "description": " source ",
@@ -4919,6 +4980,8 @@
         "listener_id": 2,
         "name": "Parity IPv4",
         "device_ip": "198.51.100.10",
+        "sender_ip": "",
+        "verify_sender": true,
         "sample_mode": "force",
         "sample_rate": 2000,
         "description": " source "
@@ -4933,6 +4996,8 @@
         "form": {
           "name": "Parity IPv4",
           "device_ip": "198.51.100.10",
+          "sender_ip": "",
+          "verify_sender": true,
           "sample_mode": "force",
           "sample_rate": 2000,
           "description": " source ",
@@ -4951,6 +5016,8 @@
         "listener_id": 2,
         "name": "Parity IPv4",
         "device_ip": "198.51.100.11",
+        "sender_ip": "",
+        "verify_sender": true,
         "sample_mode": "none",
         "sample_rate": 1000,
         "description": " source "
@@ -4965,6 +5032,8 @@
         "form": {
           "name": "Parity IPv4",
           "device_ip": "198.51.100.11",
+          "sender_ip": "",
+          "verify_sender": true,
           "sample_mode": "none",
           "sample_rate": 1000,
           "description": " source ",
@@ -4982,6 +5051,8 @@
       "body": {
         "name": "Renamed",
         "device_ip": "192.0.2.2",
+        "sender_ip": "",
+        "verify_sender": true,
         "sample_mode": "auto",
         "sample_rate": 1000,
         "description": " source ",
@@ -4997,6 +5068,8 @@
         "form": {
           "name": " Renamed ",
           "device_ip": "192.0.2.2",
+          "sender_ip": "",
+          "verify_sender": true,
           "sample_mode": "auto",
           "sample_rate": 1000,
           "description": " source ",
@@ -5007,6 +5080,8 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "device_ip": "192.0.2.1/32",
+            "sender_ip": "",
+            "verify_sender": true,
             "sample_mode": "auto",
             "sample_rate": 1000,
             "description": " source ",
@@ -5024,6 +5099,8 @@
       "body": {
         "name": "Renamed",
         "device_ip": "192.0.2.2",
+        "sender_ip": "",
+        "verify_sender": true,
         "sample_mode": "auto",
         "sample_rate": 1000,
         "description": " source ",
@@ -5039,6 +5116,8 @@
         "form": {
           "name": " Renamed ",
           "device_ip": "192.0.2.2",
+          "sender_ip": "",
+          "verify_sender": true,
           "sample_mode": "auto",
           "sample_rate": 1000,
           "description": " source ",
@@ -5049,6 +5128,8 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "device_ip": "2001:db8::1/128",
+            "sender_ip": "",
+            "verify_sender": true,
             "sample_mode": "auto",
             "sample_rate": 1000,
             "description": " source ",
@@ -5060,7 +5141,7 @@
     {
       "id": "qh-source-toggle",
       "site": "views/flow/data.ts",
-      "why": "Toggle seed Auto/0 row retains rate 0, strips /128 and only changes enabled",
+      "why": "Toggle seed Auto/0 row retains rate 0, strips /128 and only changes enabled; omitted sender settings keep their values",
       "method": "PUT",
       "path": "/api/flow-sources/2",
       "body": {
@@ -5083,6 +5164,8 @@
           "listener_id": 1,
           "name": "Router IPv6",
           "device_ip": "2001:db8::1/128",
+          "sender_ip": "2001:db8::20",
+          "verify_sender": true,
           "sample_mode": "auto",
           "sample_rate": 0,
           "description": "IPv6 exporter",
@@ -5094,6 +5177,8 @@
             "listener_id": 1,
             "name": "Router IPv6",
             "device_ip": "2001:db8::1/128",
+            "sender_ip": "2001:db8::20",
+            "verify_sender": true,
             "sample_mode": "auto",
             "sample_rate": 0,
             "description": "IPv6 exporter",
@@ -5112,6 +5197,8 @@
       "body": {
         "name": "Router IPv6 renamed",
         "device_ip": "2001:db8::1",
+        "sender_ip": "2001:db8::20",
+        "verify_sender": true,
         "sample_mode": "auto",
         "sample_rate": 1000,
         "description": "IPv6 exporter",
@@ -5127,6 +5214,8 @@
         "form": {
           "name": "Router IPv6 renamed",
           "device_ip": "2001:db8::1",
+          "sender_ip": "2001:db8::20",
+          "verify_sender": true,
           "sample_mode": "auto",
           "sample_rate": 1000,
           "description": "IPv6 exporter",
@@ -5137,10 +5226,111 @@
             "listener_id": 1,
             "name": "Router IPv6",
             "device_ip": "2001:db8::1/128",
+            "sender_ip": "2001:db8::20",
+            "verify_sender": true,
             "sample_mode": "auto",
             "sample_rate": 0,
             "description": "IPv6 exporter",
             "enabled": true,
+            "created_at": "2026-10-27T00:00:00.000Z"
+          }
+        }
+      }
+    },
+    {
+      "id": "qh-source-sender-off",
+      "site": "views/flow/data.ts",
+      "why": "Explicit verify_sender false is saved and keeps the stored sender",
+      "method": "PUT",
+      "path": "/api/flow-sources/2",
+      "body": {
+        "name": "Router IPv6 renamed",
+        "device_ip": "2001:db8::1",
+        "sender_ip": "2001:db8::20",
+        "verify_sender": false,
+        "sample_mode": "auto",
+        "sample_rate": 1000,
+        "description": "IPv6 exporter",
+        "enabled": true
+      },
+      "reads": [
+        "/api/flow-listeners?node_id=flow-b",
+        "/api/flow-listeners/1",
+        "/api/flow-sources/2"
+      ],
+      "builder": {
+        "fn": "sourceBody",
+        "form": {
+          "name": "Router IPv6 renamed",
+          "device_ip": "2001:db8::1",
+          "sender_ip": "draft",
+          "verify_sender": false,
+          "sample_mode": "auto",
+          "sample_rate": 1000,
+          "description": "IPv6 exporter",
+          "enabled": true,
+          "listener_id": 1,
+          "row": {
+            "id": 2,
+            "listener_id": 1,
+            "name": "Router IPv6",
+            "device_ip": "2001:db8::1/128",
+            "sender_ip": "2001:db8::20",
+            "verify_sender": true,
+            "sample_mode": "auto",
+            "sample_rate": 0,
+            "description": "IPv6 exporter",
+            "enabled": true,
+            "created_at": "2026-10-27T00:00:00.000Z"
+          }
+        }
+      }
+    },
+    {
+      "id": "qh-source-sender-omitted",
+      "site": "views/flow/data.ts",
+      "why": "Toggle omits the sender settings; verify_sender stays false",
+      "method": "PUT",
+      "path": "/api/flow-sources/2",
+      "body": {
+        "name": "Router IPv6 renamed",
+        "device_ip": "2001:db8::1",
+        "sample_mode": "auto",
+        "sample_rate": 1000,
+        "description": "IPv6 exporter",
+        "enabled": false
+      },
+      "reads": [
+        "/api/flow-listeners?node_id=flow-b",
+        "/api/flow-listeners/1",
+        "/api/flow-sources/2"
+      ],
+      "builder": {
+        "fn": "sourceBody",
+        "form": {
+          "id": 2,
+          "listener_id": 1,
+          "name": "Router IPv6 renamed",
+          "device_ip": "2001:db8::1/128",
+          "sender_ip": "2001:db8::20",
+          "verify_sender": false,
+          "sample_mode": "auto",
+          "sample_rate": 1000,
+          "description": "IPv6 exporter",
+          "enabled": false,
+          "created_at": "2026-10-27T00:00:00.000Z",
+          "toggle": true,
+          "row": {
+            "id": 2,
+            "listener_id": 1,
+            "name": "Router IPv6 renamed",
+            "device_ip": "2001:db8::1/128",
+            "sender_ip": "2001:db8::20",
+            "verify_sender": false,
+            "sample_mode": "auto",
+            "sample_rate": 1000,
+            "description": "IPv6 exporter",
+            "enabled": false,
             "created_at": "2026-10-27T00:00:00.000Z"
           }
         }
@@ -5208,6 +5398,8 @@
         "listener_id": 4,
         "name": "Int32 max",
         "device_ip": "203.0.113.20",
+        "sender_ip": "",
+        "verify_sender": true,
         "sample_mode": "force",
         "sample_rate": 2147483647,
         "description": "int4 boundary"
@@ -5222,6 +5414,8 @@
         "form": {
           "name": "Int32 max",
           "device_ip": "203.0.113.20",
+          "sender_ip": "",
+          "verify_sender": true,
           "sample_mode": "force",
           "sample_rate": 2147483647,
           "description": "int4 boundary",
@@ -5240,6 +5434,8 @@
         "listener_id": 4,
         "name": "Int32 max",
         "device_ip": "203.0.113.21",
+        "sender_ip": "",
+        "verify_sender": true,
         "sample_mode": "force",
         "sample_rate": 2147483648,
         "description": "int4 boundary"
@@ -5255,6 +5451,8 @@
         "form": {
           "name": "Int32 max",
           "device_ip": "203.0.113.21",
+          "sender_ip": "",
+          "verify_sender": true,
           "sample_mode": "force",
           "sample_rate": 2147483648,
           "description": "int4 boundary",
@@ -5272,6 +5470,8 @@
       "body": {
         "name": "Int32 max",
         "device_ip": "203.0.113.20",
+        "sender_ip": "",
+        "verify_sender": true,
         "sample_mode": "force",
         "sample_rate": 2147483648,
         "description": "int4 boundary",
@@ -5287,6 +5487,8 @@
         "form": {
           "name": "Int32 max",
           "device_ip": "203.0.113.20",
+          "sender_ip": "",
+          "verify_sender": true,
           "sample_mode": "force",
           "sample_rate": 2147483648,
           "description": "int4 boundary",
@@ -5297,6 +5499,8 @@
             "listener_id": 4,
             "name": "Int32 max",
             "device_ip": "203.0.113.20/32",
+            "sender_ip": "",
+            "verify_sender": true,
             "sample_mode": "force",
             "sample_rate": 2147483647,
             "description": "int4 boundary",
@@ -5342,6 +5546,8 @@
         "listener_id": 6,
         "name": "Parity IPv4",
         "device_ip": "192.0.2.1",
+        "sender_ip": "",
+        "verify_sender": true,
         "sample_mode": "auto",
         "sample_rate": 1000,
         "description": " source "
@@ -5356,6 +5562,8 @@
         "form": {
           "name": "Parity IPv4",
           "device_ip": "192.0.2.1",
+          "sender_ip": "",
+          "verify_sender": true,
           "sample_mode": "auto",
           "sample_rate": 1000,
           "description": " source ",

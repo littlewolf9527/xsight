@@ -13,7 +13,7 @@ import XEmpty from '../../components/XEmpty.vue'
 import TargetCell from './TargetCell.vue'
 import { statusLabel } from '../mitigations/data'
 import ExpireConfirm from './ExpireConfirm.vue'
-import { validTarget, listParams, statusInfo, countdown, PAGE, type Filters } from './data'
+import { validTarget, listParams, statusInfo, countdown, PAGE, MAX_PAGE, type Filters } from './data'
 const { t, te } = useI18n(), route = useRoute(), router = useRouter()
 const filters = reactive<Filters>({ status: '', dir: 'all', win: '24h', q: '', page: 1 })
 const raw = ref(''), rows = shallowRef<Attack[]>([]), total = ref(0), loading = ref(true), error = ref('')
@@ -32,7 +32,8 @@ function restore() {
   filters.dir = typeof q.dir === 'string' && ['all', 'receives', 'sends'].includes(q.dir) ? q.dir : 'all'
   filters.win = typeof q.win === 'string' && ['24h', '7d', '30d'].includes(q.win) ? q.win : '24h'
   raw.value = typeof q.q === 'string' ? q.q : ''; filters.q = raw.value.trim()
-  filters.page = typeof q.page === 'string' && /^[1-9]\d*$/.test(q.page) && Number.isSafeInteger(+q.page) ? +q.page : 1
+  filters.page = typeof q.page === 'string' && /^[1-9]\d*$/.test(q.page) && Number.isSafeInteger(+q.page)
+    ? Math.min(+q.page, MAX_PAGE) : 1
   restoredKey = key(); restoring = false
 }
 restore()
@@ -82,7 +83,7 @@ const poll = usePoll(async () => {
   activeError.value = result.liveError!; brief.value = result.mitigation!; error.value = ''
   updated.value = Date.now()
   if (!filters.status) { filters.status = result.status!; writeURL() }
-  const last = Math.max(1, Math.ceil(total.value / PAGE))
+  const last = Math.min(MAX_PAGE, Math.max(1, Math.ceil(total.value / PAGE)))
   if (filters.page > last) filters.page = last
 })
 watch(() => route.query, () => {
@@ -173,7 +174,7 @@ const briefTitle = (row: any, xdrop: boolean) => xdrop
           @update:model-value="confirm = $event ? a.id : null" @done="poll.refresh" />
       </td></tr></template>
     </tbody></table><XEmpty v-if="!rows.length">{{ t('attacks.noMatches') }}</XEmpty></div>
-    <XPager v-model="filters.page" :total="total" :page-size="PAGE" :busy="loading" />
+    <XPager v-model="filters.page" :total="total" :page-size="PAGE" :max-page="MAX_PAGE" :busy="loading" />
   </section>
 </template>
 <style scoped>

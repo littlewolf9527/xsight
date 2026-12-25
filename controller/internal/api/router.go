@@ -2,7 +2,10 @@
 package api
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"time"
@@ -26,6 +29,7 @@ type Dependencies struct {
 	Store         store.Store
 	ConfigPub     *configpub.Publisher
 	NodeState     *ingestion.NodeState
+	NodeSessions  *ingestion.GRPCHandler
 	ThreshTree    *threshold.Tree
 	Tracker       *tracker.Tracker
 	BaselineCalc  *baseline.Calculator
@@ -45,11 +49,12 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	r.RedirectTrailingSlash = false
 	r.RedirectFixedPath = false
 	r.Use(gin.Recovery())
+	r.Use(securityHeaders)
 	r.Use(gzip.Gzip(gzip.DefaultCompression))
 
 	// Public endpoints
 	lim := newLoginLimiter(time.Now, loginMaxKeys)
-	r.POST("/api/login", loginHandler(deps, lim))
+	r.POST("/api/login", limitBody(64<<10), loginHandler(deps, lim))
 	// Prometheus scrape endpoint — unauthenticated by convention (rely on
 	// network-level isolation, same as kube-apiserver/etcd/etc.). Uses the
 	// default registry which metrics.Register() populates at startup, so
@@ -58,7 +63,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 
 	// API group — requires auth
 	api := r.Group("/api")
-	api.Use(authMiddleware(deps.APIKey, deps.JWTSecret, deps.Store), requireAdminForWrites())
+	api.Use(authMiddleware(deps.APIKey, deps.JWTSecret, deps.Store), requireAdminForWrites(), limitBody(4<<20))
 	{
 		// Users
 		api.GET("/users", listUsers(deps))
@@ -228,6 +233,40 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	return r
 }
 
+func limitBody(n int64) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.Request.ContentLength > n {
+			errResponse(c, http.StatusRequestEntityTooLarge, "request body too large")
+			c.Abort()
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, n)
+		if c.Request.ContentLength < 0 {
+			// A JSON decoder can stop before the last chunk, even on a valid request.
+			body, err := io.ReadAll(c.Request.Body)
+			if err != nil {
+				var tooLarge *http.MaxBytesError
+				if errors.As(err, &tooLarge) {
+					errResponse(c, http.StatusRequestEntityTooLarge, "request body too large")
+				} else {
+					errResponse(c, http.StatusBadRequest, err.Error())
+				}
+				c.Abort()
+				return
+			}
+			c.Request.Body = io.NopCloser(bytes.NewReader(body))
+		}
+	}
+}
+
+func securityHeaders(c *gin.Context) {
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("X-Frame-Options", "DENY")
+	c.Header("Referrer-Policy", "same-origin")
+	c.Header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
+	c.Next()
+}
+
 // JSON response helpers
 func ok(c *gin.Context, data any) {
 	c.JSON(http.StatusOK, data)
@@ -264,7 +303,9 @@ func storeFailure(c *gin.Context, prefix string, err error) (int, string) {
 
 // storeInternal preserves diagnostic details in the log, with a fixed HTTP message.
 func storeInternal(c *gin.Context, prefix string, err error) string {
-	log.Printf("ERROR api: %s %s: %s%v", c.Request.Method, c.FullPath(), prefix, err)
+	if !errors.Is(err, context.Canceled) || c.Request.Context().Err() != context.Canceled {
+		log.Printf("ERROR api: %s %s: %s%v", c.Request.Method, c.FullPath(), prefix, err)
+	}
 	return prefix + "database error"
 }
 

@@ -96,12 +96,13 @@ func ipv6DefaultPrefix(s string) bool {
 }
 
 var webhookHTTPStatus = regexp.MustCompile(`^HTTP [0-9]{3}`)
+var webhookRedirect = regexp.MustCompile(`^endpoint returned a redirect \(HTTP 3[0-9]{2}\); configure the final URL$`)
 
 func safeWebhookLog(row store.ActionExecutionLog) store.ActionExecutionLog {
 	if row.ActionType == "webhook" && row.ErrorMessage != "" {
 		if status := webhookHTTPStatus.FindString(row.ErrorMessage); status != "" {
 			row.ErrorMessage = status
-		} else {
+		} else if !webhookRedirect.MatchString(row.ErrorMessage) {
 			row.ErrorMessage = "webhook error (details redacted)"
 		}
 	}

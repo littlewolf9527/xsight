@@ -53,7 +53,7 @@ The UI supports English and Chinese. Development details are in the [console REA
 
 ### Prerequisites
 
-- Go 1.25+
+- Go 1.26+
 - Node.js 22.12+ to build; 22.22.2+ or 24.15+ to run the console tests; npm
 
 ### Steps

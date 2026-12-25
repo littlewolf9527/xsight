@@ -1645,11 +1645,13 @@ func (x *FlowListenerConfig) GetEnabled() bool {
 
 type FlowSourceConfig struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	DeviceIp      string                 `protobuf:"bytes,1,opt,name=device_ip,json=deviceIp,proto3" json:"device_ip,omitempty"`        // exporter IP (matched against UDP src)
+	DeviceIp      string                 `protobuf:"bytes,1,opt,name=device_ip,json=deviceIp,proto3" json:"device_ip,omitempty"`        // NetFlow/IPFIX: UDP source; sFlow: agent address in the datagram
 	SampleMode    string                 `protobuf:"bytes,2,opt,name=sample_mode,json=sampleMode,proto3" json:"sample_mode,omitempty"`  // "auto" | "force" | "none"
 	SampleRate    int32                  `protobuf:"varint,3,opt,name=sample_rate,json=sampleRate,proto3" json:"sample_rate,omitempty"` // force mode override value
 	Name          string                 `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`                                // display name
 	Enabled       bool                   `protobuf:"varint,5,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	SenderIp      string                 `protobuf:"bytes,6,opt,name=sender_ip,json=senderIp,proto3" json:"sender_ip,omitempty"`              // sFlow only: expected UDP source, empty = device_ip
+	VerifySender  bool                   `protobuf:"varint,7,opt,name=verify_sender,json=verifySender,proto3" json:"verify_sender,omitempty"` // sFlow only: drop datagrams from any other UDP source
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1715,6 +1717,20 @@ func (x *FlowSourceConfig) GetName() string {
 func (x *FlowSourceConfig) GetEnabled() bool {
 	if x != nil {
 		return x.Enabled
+	}
+	return false
+}
+
+func (x *FlowSourceConfig) GetSenderIp() string {
+	if x != nil {
+		return x.SenderIp
+	}
+	return ""
+}
+
+func (x *FlowSourceConfig) GetVerifySender() bool {
+	if x != nil {
+		return x.VerifySender
 	}
 	return false
 }
@@ -2002,7 +2018,7 @@ const file_xsight_proto_rawDesc = "" +
 	"\x0elisten_address\x18\x01 \x01(\tR\rlistenAddress\x12#\n" +
 	"\rprotocol_mode\x18\x02 \x01(\tR\fprotocolMode\x122\n" +
 	"\asources\x18\x03 \x03(\v2\x18.xsight.FlowSourceConfigR\asources\x12\x18\n" +
-	"\aenabled\x18\x04 \x01(\bR\aenabled\"\x9f\x01\n" +
+	"\aenabled\x18\x04 \x01(\bR\aenabled\"\xe1\x01\n" +
 	"\x10FlowSourceConfig\x12\x1b\n" +
 	"\tdevice_ip\x18\x01 \x01(\tR\bdeviceIp\x12\x1f\n" +
 	"\vsample_mode\x18\x02 \x01(\tR\n" +
@@ -2010,7 +2026,9 @@ const file_xsight_proto_rawDesc = "" +
 	"\vsample_rate\x18\x03 \x01(\x05R\n" +
 	"sampleRate\x12\x12\n" +
 	"\x04name\x18\x04 \x01(\tR\x04name\x12\x18\n" +
-	"\aenabled\x18\x05 \x01(\bR\aenabled\"X\n" +
+	"\aenabled\x18\x05 \x01(\bR\aenabled\x12\x1b\n" +
+	"\tsender_ip\x18\x06 \x01(\tR\bsenderIp\x12#\n" +
+	"\rverify_sender\x18\a \x01(\bR\fverifySender\"X\n" +
 	"\vWatchPrefix\x12\x16\n" +
 	"\x06prefix\x18\x01 \x01(\fR\x06prefix\x12\x1d\n" +
 	"\n" +

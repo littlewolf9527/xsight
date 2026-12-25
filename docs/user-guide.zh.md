@@ -223,6 +223,8 @@ decoder 列表来自 `shared/decoder/decoder.go`；`ip` 是聚合项，没有自
 
 **Webhook 连接器：** 名称、URL、方法、Headers（JSON 对象）、超时（ms）（1–10000 毫秒；一次调用最多等待 10 秒）、全局、已启用。**全局** Webhook 不必加入响应，就会收到所有攻击事件。请求头的值读回时被遮蔽；编辑时保持遮蔽值不变即可保留原值。**测试** 发送一次测试请求。
 
+Webhook 和 xDrop 的请求（包括测试请求）均不跟随重定向。请填写 Webhook 的最终地址和 xDrop 的最终 API 基础地址。如果提示重定向，请更新地址后重新测试。
+
 **Shell 连接器：** 名称、命令（以 `/` 开头的绝对路径）、默认参数、超时（ms）（1–30000；每个动作约 30 秒封顶）、已启用。动作的「额外参数」追加到默认参数后；支持 `{ip}`、`{prefix}`、`{decoder}`、`{severity}`、`{peak_pps}`、`{attack_id}`、`{dominant_src_port}` 等占位符，未知占位符保存时被拒绝。`pass_stdin`（为 true 时把事件以 JSON 写入脚本标准输入）仅 API 可设；控制台新建为 `false`，编辑时保留原值。Shell 没有「测试」按钮。
 
 Webhook 的「方法」只接受 POST / PUT / PATCH；修改 URL 后须重填所有 header 值，清空整个 Headers 框会删除全部 header。新建 Webhook、XDrop、Shell 连接器恒为启用，只有 BGP 在新建时提供「已启用」开关。连接器页另有「旧版 Webhook（只读）」区块。
@@ -325,6 +327,14 @@ admin 也可对创建失败行点击「强制解除」，再确认「收尾」�
 
 **Flow 操作。** Listener 地址格式为 `:port` 或 `host:port`；协议为 `auto` / `sflow` / `netflow` / `ipfix`。数据源的设备 IP 不接受 CIDR，采样模式为 `auto` / `force` / `none`；60 秒无记录时显示「离线」。健康指标有「解码错误 / 未注册设备 / 模板缺失」；「数据源 {count}」打开数据源抽屉。admin 可用行内开关启停，删除 Listener 会连带删除其数据源。
 
+**登记或重新启用数据源后**，NetFlow v9 和 IPFIX 要等设备再次发送模板才会显示记录。模板和采样率只保存在内存中，节点重启后也要等待刷新。使用 `auto` 采样时，在设备通过 Options 记录重发采样率前，节点按 1 倍计量，采样流量可能偏低。收到采样率后，节点会自动按新倍率计量。如需从第一条解码成功的记录起准确计量，请选择 `force` 并填写设备的实际采样倍率。
+
+**如何看 Flow 计数。** NetFlow 和 IPFIX 按 UDP 源 IP 登记，sFlow 按报文内的 agent IP 登记。Listener 识别出来源未登记或已停用时，在解码前丢弃报文。无论报文含多少条样本，「未注册设备」都只加 1，「模板缺失」保持不变。若在解码过程中停用来源，剩余记录逐条计数。`auto` 监听器合计各协议的计数。
+
+**sFlow 发送源校验。** 新建来源默认开启「校验发送源」，已有来源保持原有行为。如果设备发包地址与 agent IP 不同，请在「发送源 IP」中填写节点实际收到的 UDP 源地址。留空时要求 UDP 源地址与 agent IP 一致。节点在解码前丢弃不符报文，并按来源上报丢弃报文数和最近一次不符的源 IP。NetFlow 和 IPFIX 忽略这两项设置。
+
+请先升级节点，或与 Controller 同时升级，再开启校验。旧节点即使显示「已同步」，也会忽略新设置。能伪造预期 UDP 源 IP 的发送方仍可通过校验。请用防火墙或专网隔离导出设备与节点之间的通信。
+
 **用户与审计。** 控制台不能修改已有用户名；新用户恒为启用，默认角色 viewer。最后一个启用的 admin 不能删除、降级或停用，后端返回 409 `at least one enabled admin is required`，前端也有相应保护。审计可按实体类型、用户和本地起止时间筛选（例如 `2026-10-27 08:00`），点击行打开详情；每页请求 51 条、偏移步长 50，以判断是否还有下一页。
 
 **缓解状态：**
@@ -382,7 +392,7 @@ scrape_configs:
 | `xsight_startup_cleanup_total` | counter | `kind`, `outcome` | 清理 controller 停机期间结束的攻击；对 `failed` 告警 |
 | `xsight_ended_sweep_total` | counter | `kind`, `outcome` | 每个攻击结束后的补查；对 `failed` 告警 |
 | `xsight_config_publish_failures_total` | counter | `stage` | 配置已保存，但重建或推送到节点失败 |
-| `xsight_grpc_identity_rejects_total` | counter | `stream` | 因节点未完成握手而被拒的上报 |
+| `xsight_grpc_identity_rejects_total` | counter | `stream` | 因连接未完成有效握手或 Node ID 不符而被拒的上报 |
 | `xsight_ring_estimated_memory_bytes` | gauge | — | ring buffer 的估算内存 |
 
 从数据库读取的 gauge 在抓取时采集，超时 5 秒；数据库慢时，这次抓取中会缺少它们。
@@ -460,7 +470,8 @@ scrape_configs:
 | 动作日志里什么都没有 | 没有绑定响应、响应已停用，或 执行方式 = 手动 | 模板默认响应 / 规则响应；动作的 执行方式 |
 | `mode_observe` | `action_engine.mode` 为 `observe` | 设为 `auto` 并重启 |
 | `precondition_not_matched` | 某个前置条件不成立（说明中写明是哪个） | 前置条件；基于 flow 的条件需要样本 |
-| `first_match_suppressed` | 同类型更靠前的动作已执行 | 优先级 |
+| `precondition_lookup_failed` | 无法读取前置条件，已跳过该动作 | 检查数据库连接和控制器日志 |
+| `first_match_suppressed` | 同类型更靠前的动作已占用首个匹配名额 | 检查优先级和前序动作的查询失败记录 |
 | `outbound_block_forbidden` | 对出向攻击使用 xDrop / BGP | 出向规则请用 Webhook / Shell |
 | `decoder_not_xdrop_compatible` | 对 `ip` / `ip_other` 攻击使用 xDrop | 改用 BGP，或使用具体 decoder 的规则 |
 | `connector_disabled` / `no_connector` | 连接器停用或未设置 | 连接器 |
@@ -521,7 +532,7 @@ scrape_configs:
 
 - **手动执行不会运行。** 动作编辑器选择「执行方式 = 手动」时提示：「手动动作不会执行（尚无手动触发）。」
 - **未知配置键被忽略。** 两个 YAML 文件中拼错的键都会被接受、没有警告。`log.level`、`action_engine.xdrop_api`、`action_engine.xdrop_api_key` 和 `bpf.path` 会被读取，但不起作用。
-- **节点与 controller 之间没有 TLS。** gRPC 为明文，握手之后按 Node ID 接受上报；请把 50051 端口限制在可信网络或隧道内。
+- **节点与 controller 之间没有 TLS。** gRPC 为明文，节点 API 密钥也以明文传输；请把 50051 端口限制在可信网络或隧道内。
 - **Node 未实现 `CriticalEventStream`。**
 - **未实现 SQLite。**
 - **XDP 模式需要 x86_64 和 Linux 5.18+。**

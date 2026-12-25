@@ -214,7 +214,7 @@ func testWebhookConnector(deps Dependencies) gin.HandlerFunc {
 		if timeout <= 0 {
 			timeout = 10 * time.Second
 		}
-		client := &http.Client{Timeout: timeout, Transport: action.WebhookTransport}
+		client := &http.Client{Timeout: timeout, Transport: action.NoRedirectTransport{Base: action.WebhookTransport}}
 
 		resp, err := client.Do(req)
 		if err != nil {
@@ -223,9 +223,13 @@ func testWebhookConnector(deps Dependencies) gin.HandlerFunc {
 		}
 		defer resp.Body.Close()
 
-		ok(c, gin.H{
+		result := gin.H{
 			"success":     resp.StatusCode >= 200 && resp.StatusCode < 300,
 			"status_code": resp.StatusCode,
-		})
+		}
+		if message := action.RedirectMessage(resp.StatusCode); message != "" {
+			result["error"] = message
+		}
+		ok(c, result)
 	}
 }

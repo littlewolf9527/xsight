@@ -21,7 +21,7 @@ func (webhookRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 
 const defaultWebhookTimeout = 10 * time.Second
 
-var httpClient = &http.Client{Timeout: defaultWebhookTimeout, Transport: webhookRoundTripper{}}
+var httpClient = &http.Client{Timeout: defaultWebhookTimeout, Transport: NoRedirectTransport{Base: webhookRoundTripper{}}}
 
 func webhookTimeout(ms int) time.Duration {
 	if ms <= 0 || ms > int(defaultWebhookTimeout/time.Millisecond) {
@@ -52,7 +52,7 @@ func postConnectorWebhook(ctx context.Context, wc store.WebhookConnector, attack
 			log.Printf("webhook: malformed headers JSON — sending without custom headers")
 		}
 	}
-	client := &http.Client{Timeout: webhookTimeout(wc.TimeoutMs), Transport: webhookRoundTripper{}}
+	client := &http.Client{Timeout: webhookTimeout(wc.TimeoutMs), Transport: NoRedirectTransport{Base: webhookRoundTripper{}}}
 	return postWebhookWithConfig(ctx, client, wc.URL, method, headers, attack, eventType, fa)
 }
 
@@ -158,7 +158,9 @@ func postWebhookWithConfig(ctx context.Context, client *http.Client, url, method
 	defer resp.Body.Close()
 
 	result := fmt.Sprintf("HTTP %d", resp.StatusCode)
-
+	if message := RedirectMessage(resp.StatusCode); message != "" {
+		return result, fmt.Errorf("%s", message)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return result, fmt.Errorf("%s", safeWebhookError(resp.StatusCode, nil))
 	}

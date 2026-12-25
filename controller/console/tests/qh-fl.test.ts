@@ -205,14 +205,15 @@ it('G-fl source three views, validation, create and edit strips prefix W3 W13', 
   expect(dialog().textContent).toContain('device_ip must be a valid IPv4 or IPv6 address')
   await textInput('设备 IP', ' 192.0.2.2 ')
   await domClick('保存')
-  expect(body()).toEqual({ listener_id: 1, name: 'New', device_ip: '192.0.2.2', sample_mode: 'auto',
-    sample_rate: 1000, description: '' })
+  expect(body()).toEqual({ listener_id: 1, name: 'New', device_ip: '192.0.2.2', sender_ip: '', verify_sender: true,
+    sample_mode: 'auto', sample_rate: 1000, description: '' })
   expect(dialog().querySelectorAll('.fl-source-row')).toHaveLength(4)
   ;(dialog().querySelector('.fl-source-row') as HTMLElement).click(); await flushPromises()
   expect((dialog().querySelector('input[placeholder="192.0.2.1"]') as HTMLInputElement).value).toBe('192.0.2.1')
   await textInput('名称', ' Edited ')
   await domClick('保存')
-  expect(body()).toEqual({ name: 'Edited', device_ip: '192.0.2.1', sample_mode: 'force', sample_rate: 1000,
+  expect(body()).toEqual({ name: 'Edited', device_ip: '192.0.2.1', sender_ip: '', verify_sender: false,
+    sample_mode: 'force', sample_rate: 1000,
     description: 'Core exporter', enabled: true })
   await domClick('添加数据源'); await domClick('← 数据源')
   expect(dialog().querySelectorAll('.fl-source-row')).toHaveLength(4)
@@ -372,7 +373,58 @@ it('G-fl B4 editing Auto zero seed only changes name and sends 1000', async () =
   await openSources(w)
   ;(dialog().querySelectorAll('.fl-source-row')[1] as HTMLElement).click(); await flushPromises()
   await textInput('名称', 'Renamed IPv6'); await domClick('保存')
-  expect(body()).toEqual({ name: 'Renamed IPv6', device_ip: '2001:db8::1', sample_mode: 'auto',
+  expect(body()).toEqual({ name: 'Renamed IPv6', device_ip: '2001:db8::1', sender_ip: '2001:db8::20',
+    verify_sender: true, sample_mode: 'auto',
     sample_rate: 1000, description: 'IPv6 exporter', enabled: false })
   expect(dialog().textContent).toContain('Renamed IPv6')
+})
+it('G-fl rejected sender is offered, fills the form and is saved only on request', async () => {
+  const { w } = await mount('/flow/flow-b', undefined, true, 'qh-sender')
+  await openSources(w)
+  const row = [...dialog().querySelectorAll('.fl-source-row')][2]!
+  expect(row.textContent).toContain('已丢弃来自 198.51.100.7 的报文')
+  ;(row.querySelector('.fl-mismatch button') as HTMLElement).click(); await flushPromises()
+  expect((dialog().querySelector('[id$="-sender"]') as HTMLInputElement).value).toBe('198.51.100.7')
+  expect(writes()).toHaveLength(0)
+  await domClick('保存')
+  expect(body()).toMatchObject({ device_ip: '198.51.100.2', sender_ip: '198.51.100.7', verify_sender: true })
+  expect(dialog().querySelector('.fl-mismatch')).toBeNull()
+})
+it('G-fl unverified sources are marked and the sender field follows the switch', async () => {
+  const { w } = await mount()
+  await openSources(w)
+  expect([...dialog().querySelectorAll('.fl-source-row')].map(r => !!r.querySelector('.fl-unverified')))
+    .toEqual([true, false, false])
+  ;(dialog().querySelector('.fl-source-row') as HTMLElement).click(); await flushPromises()
+  expect(dialog().querySelector('[id$="-sender"]')).toBeNull()
+  ;(dialog().querySelector('[id$="-verify"]') as HTMLElement).click(); await flushPromises()
+  expect(dialog().querySelector('[id$="-sender"]')).not.toBeNull()
+})
+it('G-fl viewer sees the rejected sender without the shortcut; IPFIX listeners show no sender settings', async () => {
+  const viewer = await mount('/flow/flow-b', undefined, false, 'qh-sender')
+  await openSources(viewer.w)
+  expect(dialog().querySelector('.fl-mismatch')?.textContent).toContain('198.51.100.7')
+  expect(dialog().querySelector('.fl-mismatch button')).toBeNull()
+  viewer.w.unmount()
+  const { w } = await mount('/flow/flow-d')
+  await clickText(first(w), '数据源 0'); await domClick('添加数据源')
+  expect(dialog().querySelector('[id$="-verify"]')).toBeNull()
+})
+it('G-fl turning verification off drops a hidden draft', async () => {
+  const { w } = await mount()
+  await openSources(w); await domClick('添加数据源')
+  await textInput('名称', 'Draft'); await textInput('设备 IP', '203.0.113.4')
+  await textInput('发送源 IP', 'x')
+  ;(dialog().querySelector('[id$="-verify"]') as HTMLElement).click(); await flushPromises()
+  await domClick('保存')
+  expect(body()).toMatchObject({ sender_ip: '', verify_sender: false })
+})
+it('G-fl a typed sender prefix is rejected instead of being cut', async () => {
+  const { w } = await mount()
+  await openSources(w); await domClick('添加数据源')
+  await textInput('名称', 'Prefix'); await textInput('设备 IP', '203.0.113.5')
+  await textInput('发送源 IP', '198.51.100.128/24')
+  await domClick('保存')
+  expect(body().sender_ip).toBe('198.51.100.128/24')
+  expect(dialog().querySelector('[role=alert]')?.textContent).toContain('sender_ip must be a valid')
 })

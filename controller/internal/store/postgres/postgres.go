@@ -1206,6 +1206,8 @@ var migrations = []string{
 		created_at      TIMESTAMPTZ DEFAULT now(),
 		UNIQUE(listener_id, device_ip)
 	)`,
+	`ALTER TABLE flow_sources ADD COLUMN IF NOT EXISTS sender_ip INET NULL`,
+	`ALTER TABLE flow_sources ADD COLUMN IF NOT EXISTS verify_sender BOOLEAN NOT NULL DEFAULT false`,
 	// v3.0: add mode column to nodes (xdp default, backward compatible)
 	`ALTER TABLE nodes ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'xdp'`,
 	`DO $$ BEGIN

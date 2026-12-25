@@ -15,8 +15,8 @@ it.each([undefined, 0, 'abc', -1])('G-shared listener ALL template entries missi
   const entries = contract.filter(e => e.endpoint === '/api/flow-listeners/{listener}')
   let fetches = 0
   const result = await checkContract(entries, async () => { fetches++; return {} }, { listener })
-  expect(entries).toHaveLength(14)
-  expect(result.results).toHaveLength(14)
+  expect(entries).toHaveLength(16)
+  expect(result.results).toHaveLength(16)
   expect(result.results.every((r: any) => r.state === 'missing' && r.detail.includes('requires --listener')))
     .toBe(true)
   expect(result.passed).toBe(false)

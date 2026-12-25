@@ -2,6 +2,8 @@
 
 Base URL: `http://<host>:8080/api`
 
+Request bodies are limited to 64 KiB for `POST /api/login` and 4 MiB for other API routes after authorization, with HTTP 413 returned when the body exceeds the limit, whether or not it carries `Content-Length`.
+
 ## Authentication
 
 All `/api/*` endpoints (except `/api/login`) require one of:
@@ -9,7 +11,7 @@ All `/api/*` endpoints (except `/api/login`) require one of:
 - **API Key**: `X-API-Key: <key>` header (configured in `config.yaml` under `auth.api_key`)
 - **JWT Bearer**: `Authorization: Bearer <token>` header (obtained from `/api/login`)
 
-The REST API key is an administrator machine identity. For JWT users, only `admin` may send non-GET requests; `viewer`, legacy `operator`, and any other role are read-only. Denied writes return 403 `{"error":"admin role required"}` before the business handler runs.
+The REST API key is an administrator machine identity. For JWT users, only `admin` may send non-GET requests. Users with `viewer`, `operator` or any other stored role have read-only access. Denied writes return 403 `{"error":"admin role required"}` before the business handler runs.
 
 A nonempty `X-API-Key` takes precedence over JWT; an invalid key returns 401 `invalid API key` even with a valid JWT. Without either authentication header, the response is 401 `missing authentication`.
 
@@ -65,8 +67,8 @@ PUT that demotes or disables the last enabled `admin`, or DELETE of that account
 | Field | Type | Description |
 |-------|------|-------------|
 | `username` | string | **Required.** |
-| `password` | string | **Required.** |
-| `role` | string | `admin` or `viewer` (default: `viewer`). The value is not validated: any other string is stored, and every role except `admin` is read-only. |
+| `password` | string | **Required.** 8–72 UTF-8 bytes, including leading and trailing whitespace. |
+| `role` | string | **Optional.** Defaults to `viewer` when omitted or empty. Nonempty values must match `admin`, `operator` or `viewer` exactly, otherwise the request returns 400. |
 
 `enabled` is not accepted on create; new users are always enabled.
 
@@ -75,11 +77,13 @@ PUT that demotes or disables the last enabled `admin`, or DELETE of that account
 | Field | Type | Description |
 |-------|------|-------------|
 | `username` | string | New username |
-| `password` | string | New password. Changing it invalidates the user's existing tokens; the audit entry records `password_changed`. |
-| `role` | string | `admin` or `viewer` (not validated, as on create) |
+| `password` | string | The server trims leading and trailing whitespace. An empty result keeps the current password. A new password must be 8–72 UTF-8 bytes after trimming. The audit entry records `password_changed`. |
+| `role` | string | A new role must match `admin`, `operator` or `viewer` exactly, or the request returns 400. You can also send the exact stored value, including a legacy role. |
 | `enabled` | bool | Enable/disable account |
 
-Empty or omitted `username`, `role`, and `password` keep the stored values; passwords are trimmed before hashing. Every successful PUT, including `{}`, updates `updated_at` and invalidates existing tokens.
+Empty or omitted `username`, `role` and `password` keep the stored values. Every successful PUT, including `{}`, updates `updated_at` and invalidates existing tokens.
+
+On both POST and PUT, passwords outside the allowed length return 400 `password must be 8-72 bytes`. Login still accepts existing shorter passwords.
 
 ---
 
@@ -119,7 +123,7 @@ New nodes are always enabled; create ignores `enabled`.
 ### Node Status -- GET /api/nodes/:id/status
 
 <!-- fe-q0:B7 -->
-Optional `interfaces` lists interface names from the latest accepted handshake. Optional `capture: [{interface, upstream_sample_rate}]` lists each named interface's latest reported sampling rate, sorted by interface. The integer `upstream_sample_rate` is the rate reported by the node. Empty names are ignored. A newly accepted handshake replaces interfaces and clears capture; disconnects retain these values until the next handshake. Empty collections are omitted.
+Optional `interfaces` lists interface names from the latest accepted handshake. Optional `capture: [{interface, upstream_sample_rate}]` lists each named interface's latest reported sampling rate, sorted by interface. The integer `upstream_sample_rate` is the rate reported by the node. `capture` ignores empty names and names over 64 bytes and keeps at most 256 names per node; `interfaces` is the handshake list unchanged. A newly accepted handshake replaces interfaces and clears capture; disconnects retain these values until the next handshake. Empty collections are omitted.
 
 **Response** includes: `id`, `mode`, `online`, `config_status`, `delivery_version_current`, `delivery_version_applied`, `drift`, `last_ack_at`, `last_stats_at`, `stats_age_seconds`, `connected_at`, `uptime_seconds`, `flow_metrics`, `source_statuses`, `listener_statuses`.
 
@@ -394,7 +398,7 @@ Non-admin JWT users are rejected first with 403 `admin role required`; only admi
 | GET | `/api/settings/webhook-connectors/:id` | Get (header values masked as `******`) |
 | PUT | `/api/settings/webhook-connectors/:id` | Merge update: omitted fields and scalar `null` keep their values. Merged name and URL must be nonempty. A header value sent back as `******` keeps the stored value; if the URL changed, that returns 400 `url changed: header values must be re-entered`. |
 | DELETE | `/api/settings/webhook-connectors/:id` | Delete (fails if in use by actions) |
-| POST | `/api/settings/webhook-connectors/:id/test` | Send test payload. HTTP 200 `{success, status_code}` (`success` = upstream 2xx) or `{success:false, error}` with a sanitized error. |
+| POST | `/api/settings/webhook-connectors/:id/test` | Send test payload. HTTP 200 `{success, status_code}` (`success` = upstream 2xx) or `{success:false, error}` with a sanitized error. An upstream 3xx is not followed and returns `{success:false, status_code, error}`. |
 
 **Create/Update fields:**
 
@@ -464,8 +468,9 @@ The xDrop `api_key` read value is `***` plus the last four characters, or just `
 | PUT | `/api/settings/bgp-connectors/:id` | Update |
 | DELETE | `/api/settings/bgp-connectors/:id` | Delete (409 if referenced by actions or announcements in announcing/active/delayed/withdrawing/failed/orphan; 500 if the precheck fails) |
 | POST | `/api/settings/bgp-connectors/:id/test` | Test FRR connectivity (`show bgp summary`); vtysh deadline 25 s, timeout returns 502 (`timed out`) |
-| GET | `/api/settings/bgp-connectors/:id/routes` | Show BGP RIB; query both address families concurrently within one 25 s vtysh deadline; return 502 only if both fail |
+| GET | `/api/settings/bgp-connectors/:id/routes` | Show the BGP RIB. Connector lookup and concurrent IPv4 and IPv6 queries share a 25 s deadline. If the deadline passes during the connector lookup, the response is **504** `route query timed out`. |
 
+Each controller process accepts up to two concurrent route queries across all connectors. Further queries return **429** immediately. Each address family retains up to 1 MiB of combined stdout and stderr. If either exceeds the limit, the last line of `output` reads `[output truncated to 1 MiB per address family]`.
 
 BGP test success returns `{ok:true, output}`; any vtysh failure returns 502 `vtysh failed: …`. Routes success returns `{output}`; if both address families fail, it returns 502 `vtysh failed: ipv4=… ipv6=…`.
 
@@ -516,6 +521,8 @@ Optional `dst_ip` selects a single IPv4/IPv6 target; host CIDRs `/32` and `/128`
 
 Per-prefix or per-node time-series traffic data.
 
+Without `dst_ip`, both time-series endpoints limit `to - from` to 24 hours for `5s`, 400 days for `1h` and 31 days for all other resolutions, including `5min` and unrecognized values. The range check uses the current time when `to` is omitted or ignored. A longer range returns 400. Row limits still apply within these ranges.
+
 | Param | Type | Description |
 |-------|------|-------------|
 | `prefix` | string | CIDR; sums this prefix and every watched prefix inside it. Omitted or empty = all prefixes. Invalid CIDR or host bits set returns **400** `invalid input`. |
@@ -552,7 +559,7 @@ Real-time traffic overview from ring buffer. Returns total PPS/BPS and top prefi
 ### GET /api/stats/total-timeseries
 
 <!-- fe-q0:B1-total -->
-Accepts the same `dst_ip` parameter and all target-query constraints documented for `/api/stats/timeseries`, including the `prefix` exclusion, raw-table selection, 6-hour limit and direction semantics.
+The same [range limits by resolution](#get-apistatstimeseries) apply here. With `dst_ip`, this endpoint also follows the target-query constraints for `/api/stats/timeseries`, including the `prefix` exclusion, raw-table selection, 6-hour limit and direction semantics.
 
 Aggregate time-series data: all prefixes and nodes, or only those selected by `node_id` / `prefix`.
 
@@ -610,7 +617,7 @@ This endpoint is for reference only. Runtime dynamic detection uses the weekly p
 | GET | `/api/attacks/:id/sensor-logs` | Get flow-level sensor logs for an attack |
 | GET | `/api/attacks/:id/mitigation-summary` | Aggregated mitigation view for an attack (v1.2) |
 
-In `/api/attacks/:id`, `/action-log`, and mitigation-summary `executions`, nonempty webhook `error_message` values are reduced to `HTTP <code>` or `webhook error (details redacted)`. Non-numeric attack IDs return 400 `invalid attack id` for `/action-log`, `/sensor-logs`, `/mitigation-summary`, and `/expire` (unlike 404 for the attack-detail endpoint).
+In `/api/attacks/:id`, `/action-log`, and mitigation-summary `executions`, nonempty webhook `error_message` values are reduced to `HTTP <code>`, `endpoint returned a redirect (HTTP <code>); configure the final URL` for a 3xx response, or `webhook error (details redacted)`. Non-numeric attack IDs return 400 `invalid attack id` for `/action-log`, `/sensor-logs`, `/mitigation-summary`, and `/expire` (unlike 404 for the attack-detail endpoint).
 
 ### List Attacks -- GET /api/attacks
 
@@ -629,7 +636,7 @@ Optional `dst_ip` accepts an IP or CIDR (invalid input: 400 `invalid dst_ip`). I
 | `from` | string | RFC3339; attacks that started at or after this time. An unparsable value is ignored. |
 | `to` | string | RFC3339; attacks that started at or before this time. An unparsable value is ignored. |
 | `limit` | int | Page size (omitted: 50; nonnumeric or ≤0: 100; max: 200) |
-| `offset` | int | Pagination offset |
+| `offset` | int | Pagination offset, up to 100000 inclusive. Larger values return 400. |
 
 **Response:** `{ "attacks": [...], "total": N }`
 
@@ -793,7 +800,7 @@ Successful user and node create/update/delete requests add `user` / `node` audit
 | `from` | string | RFC3339 start time, inclusive. An unparsable value is ignored. Encode `+` in a UTC offset as `%2B`, or use the `Z` form. |
 | `to` | string | RFC3339 end time, inclusive. An unparsable value is ignored. |
 | `limit` | int | Page size (omitted: 50; nonnumeric or ≤0: 100; max: 200; larger values are capped) |
-| `offset` | int | Pagination offset |
+| `offset` | int | Pagination offset, up to 100000 inclusive. Larger values return 400. |
 
 **Response:** a JSON array, newest first (`null` when nothing matches). No total count is returned; request one extra row to tell whether a next page exists.
 
@@ -883,7 +890,7 @@ Manage NetFlow/sFlow/IPFIX listeners and sources for flow-mode nodes.
 
 Create always stores `enabled=true` for listeners and sources; a PUT that omits `enabled` keeps the stored value.
 
-Listener and source PUT are full replacements, except for omitted `enabled` and the immutable owner ID (`node_id` / `listener_id`). Send every field: omitted `description` is cleared, and omitted source `sample_rate` becomes 0 in `auto` / `none` mode but returns 400 in `force` mode, which requires a positive rate. Update does not apply create defaults: listeners require `listen_address` / `protocol_mode`, and sources require `name` / `device_ip` / `sample_mode`, or return 400.
+Listener and source PUT replace all fields except the immutable owner ID (`node_id` / `listener_id`), omitted `enabled` and the sender settings described below. Omitting `description` clears it. Omitting source `sample_rate` stores 0 in `auto` / `none` mode and returns 400 in `force` mode, which requires a positive rate. PUT requires `listen_address` and `protocol_mode` for listeners, and `name`, `device_ip` and `sample_mode` for sources. Missing required fields return 400.
 
 ### Flow Sources
 
@@ -901,10 +908,20 @@ Listener and source PUT are full replacements, except for omitted `enabled` and 
 |-------|------|-------------|
 | `listener_id` | int | **Required.** Parent listener |
 | `name` | string | **Required.** Display name |
-| `device_ip` | string | **Required.** Exporter IP address (must be a valid IP) |
+| `device_ip` | string | **Required.** Exporter IP address. For sFlow this is the agent address in the datagram. |
+| `sender_ip` | string | Expected sFlow UDP source IP. Omit, send `null` or use `""` on POST to use `device_ip`. |
+| `verify_sender` | bool | Check the sFlow UDP source. POST defaults to `true` when omitted or `null`. Send `false` to disable the check. |
 | `sample_mode` | string | `auto` (default), `force`, or `none` |
 | `sample_rate` | int | Required when `sample_mode=force` (must be > 0) |
 | `description` | string | Free-text label |
+
+On PUT, omitting either sender field or sending `null` preserves that field independently. Send `sender_ip: ""` to clear the override and `verify_sender: false` to turn off verification. Reads always include both fields. A nonempty `sender_ip` must be an IPv4 or IPv6 address without a prefix length or zone. IPv4-mapped IPv6 addresses are stored as IPv4. Invalid addresses return 400.
+
+When creating a source or changing `device_ip`, a duplicate address on the same listener returns 409, even if the IPv6 spelling differs. A conflict between an IPv4 address and its IPv4-mapped IPv6 equivalent returns 400. Existing conflicts are left in place. NetFlow and IPFIX ignore both sender settings.
+
+Existing sources keep `verify_sender=false` after migration. Older nodes ignore these fields even when their configuration shows as synced. Upgrade nodes before or alongside the controller, then enable verification. UDP source addresses can be spoofed. This check only blocks senders that cannot spoof the expected address. Use a firewall or a private network between exporters and nodes.
+
+In `GET /api/nodes/:id/status`, each `source_statuses` entry includes `listen_addr` for the listener, `sender_mismatch` for the number of datagrams dropped due to a sender mismatch and `last_mismatch_ip` for the most recent mismatched UDP source.
 
 ---
 
@@ -933,6 +950,8 @@ HTTP 201 with:
 Most database failures reported as HTTP 500 carry a fixed message that ends in `database error` (some endpoints add a short prefix, e.g. `failed to check template responses: database error`). A few operations use their own fixed message instead: Force remove returns `force remove failed`, and an action update whose rollback is incomplete appends the steps that could not be rolled back. In all of these cases the underlying error is written only to the controller log. A database failure while loading the object named in the URL is reported by many endpoints as **404** `<object> not found`, without a log entry, so a 404 alone does not prove that the object is missing. When the database rejects a request because of its input, most endpoints return a fixed message instead: a duplicate value returns **409** `already exists`; a reference to a missing object returns **400** `referenced object not found` (**409** `in use` on DELETE); a constraint or required-value violation returns **400** `invalid value`; malformed input such as an unparsable CIDR, or a negative `offset`, returns **400** `invalid input`. Turning a database error into one of these fixed input-error responses does not write an additional error log. `GET /api/stats/summary` always returns 500 on a query failure (see above).
 
 Except for `/api/login`, a request body that fails JSON binding returns **400** with the validator's original message. An unknown `/api/*` path, or a known path with an unsupported method, returns **404** `{"error":"not found"}` (there is no 405).
+
+If the client disconnects before the change is written, creating or updating a flow source and updating or deleting a node end with **408** `request canceled`. Nothing is written in that case.
 
 ### Conflict (in-use guard)
 

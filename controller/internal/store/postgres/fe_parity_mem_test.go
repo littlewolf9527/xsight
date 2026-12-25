@@ -740,6 +740,13 @@ func (r *feSources) normalized(v *store.FlowSource) (store.FlowSource, error) {
 		return copy, err
 	}
 	copy.DeviceIP = text
+	if v.SenderIP != "" {
+		sender, err := feINET(v.SenderIP)
+		if err != nil {
+			return copy, err
+		}
+		copy.SenderIP, _, _ = strings.Cut(sender, "/")
+	}
 	for _, old := range r.m.sources {
 		if old.ID != v.ID && old.ListenerID == v.ListenerID && old.DeviceIP == text {
 			return copy, feError("23505")

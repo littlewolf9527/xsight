@@ -300,11 +300,13 @@ A single flow exporter device on a listener.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `device_ip` | string | Exporter IP address (matched against UDP source) |
+| `device_ip` | string | Exporter IP address. NetFlow and IPFIX match it against the UDP source; sFlow matches it against the agent address in the datagram |
 | `sample_mode` | string | `"auto"` (use record's rate), `"force"` (override), or `"none"` (rate=1) |
 | `sample_rate` | int32 | Override sample rate (used when sample_mode=`"force"`) |
 | `name` | string | Human-readable display name |
 | `enabled` | bool | Whether this source is active |
+| `sender_ip` | string | sFlow only: expected UDP source address. Empty means `device_ip` |
+| `verify_sender` | bool | sFlow only: drop datagrams whose UDP source differs from the expected address. Nodes that predate this field ignore it |
 
 ---
 
@@ -332,11 +334,14 @@ The Node sends `api_key` in the `Handshake` message. The Controller looks up `no
 
 The streaming RPCs carry no credentials of their own:
 
-- `StatsStream`, `SampleStream` and `CriticalEventStream` check each message's self-reported `node_id`: it is accepted if that node has completed a Handshake with this Controller process at any time since the process started. The check is not tied to the TCP connection, and the entry is not removed when the node disconnects or is later disabled. Otherwise the stream fails with `Unauthenticated` `handshake required`.
-- `ControlStream` is mapped to a node by the remote address recorded at Handshake time. A stream from an unknown address is accepted but receives no config pushes.
+- A successful Handshake binds the TCP connection to one node. A connection cannot switch to another `node_id`, and every new connection needs its own Handshake.
+- `StatsStream`, `SampleStream` and `CriticalEventStream` check the `node_id` in every message against that binding. Without a valid binding the stream fails with `Unauthenticated` `handshake required`; a different `node_id` fails with `PermissionDenied`.
+- `ControlStream` uses the same binding. On a connection without a Handshake it is accepted but receives no config pushes, and its ACKs are ignored.
+- Disabling or deleting a node on the Controller closes all of its connections. The Node reconnects with backoff and receives the reject reason.
+- Handshake and streams must share one TCP connection. L7 proxies that split them are not supported; TCP forwarding and tunnels are.
 
 ### Security Considerations
 
 - **Plaintext transport.** The Node dials with insecure credentials and the Controller's gRPC server has no TLS. `api_key`, statistics and samples cross the network unencrypted, and the key is compared as a plain string.
-- **Identity is self-reported.** After any successful Handshake for a `node_id`, any client that can reach the gRPC port can send statistics or samples under that `node_id`.
+- **The key is the only credential.** Anyone who can read the plaintext link can copy the key and complete a Handshake as that node.
 - **Deploy only on a trusted network.** Run the Controller-Node link inside a trusted management network or an encrypted tunnel (for example WireGuard or IPsec), and restrict the gRPC port (default 50051) to the Nodes' addresses with a firewall. Do not expose it to the Internet.

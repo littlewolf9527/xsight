@@ -121,6 +121,7 @@ export function mockReply(raw: string, mode = 'normal', now = Date.now(),
       && (!q.get('dst_ip') || contained(a.dst_ip, q.get('dst_ip')!))
       && (!q.get('ended_after') || !a.ended_at || Date.parse(a.ended_at) >= Date.parse(q.get('ended_after')!))
       && (!q.get('to') || Date.parse(a.started_at) <= Date.parse(q.get('to')!)))
+    if (Number(q.get('offset')) > 100000) return send({ error: 'offset must not exceed 100000' }, 400)
     const start = Number(q.get('offset') || 0), limit = Math.min(200, Number(q.get('limit') || 50))
     if (q.get('sort') === 'peak_pps') filtered.sort((a, b) => b.peak_pps - a.peak_pps)
     return send({ attacks: empty ? null : filtered.slice(start, start + limit), total: empty ? 0 : filtered.length })
@@ -165,16 +166,20 @@ export function mockReply(raw: string, mode = 'normal', now = Date.now(),
             { id: 'edge-c', pps: 999, bps: 8000 }] })
   }
   if (path === '/api/stats/total-timeseries' || path === '/api/stats/timeseries') {
-    if (path === '/api/stats/timeseries' && q.has('dst_ip')
-      && Date.parse(q.get('to')!) - Date.parse(q.get('from')!) > 21600000) {
+    const start = Date.parse(q.get('from') || iso(-3600000)), end = Date.parse(q.get('to') || iso())
+    if (q.has('dst_ip') && end - start > 21600000) {
       return send({ error: 'dst_ip queries are limited to 6h' }, 400)
     }
+    const resolution = q.get('resolution') || '5min'
+    const [days, span, grain, limit] = resolution === '5s' ? [1, '24h', 5000, 7200]
+      : resolution === '1h' ? [400, '400 days', 3600000, 1000] : [31, '31 days', resolution === '5min' ? 300000 : 5000, resolution === '5min' ? 2000 : 1000]
+    if (end - start > days * 86400000) {
+      return send({ error: `queries at resolution "${resolution}" are limited to ${span}` }, 400)
+    }
     if (empty || mode === 'empty') return send(null)
-    const start = Date.parse(q.get('from') || iso(-3600000)), end = Date.parse(q.get('to') || iso())
-    const grain = q.get('resolution') === '5min' ? 300000 : 5000
     const sends = q.get('direction') === 'sends'
     const first = Math.ceil(start / grain) * grain
-    return send(Array.from({ length: Math.max(0, Math.floor((end - first) / grain) + 1) }, (_, i) => {
+    return send(Array.from({ length: Math.min(limit, Math.max(0, Math.floor((end - first) / grain) + 1)) }, (_, i) => {
       const n = mode === 'zero' ? 0 : Math.round((700 + Math.sin(i / 9) * 130 + (i % 53 < 15 ? 180 : 0))
         * (sends ? .4 : 1))
       return { time: new Date(first + i * grain).toISOString(), pps: n, bps: n * 800,
@@ -428,8 +433,9 @@ export function qdReply(raw: string, mode: string, now: number): MockResult | un
       last_ack_at: null, last_stats_at: iso(-5000), stats_age_seconds: 5, connected_at: iso(-600000),
       uptime_seconds: 600, flow_metrics: { decode_errors: 0, unknown_exporter: 0, template_misses: 0,
         updated_at: iso(-5000) },
-      source_statuses: [{ device_ip: '192.0.2.1', active: true, last_seen_at: Math.floor((now - 5000) / 1000),
-        records_received: 100 }],
+      source_statuses: [{ listen_addr: '0.0.0.0:6343', device_ip: '192.0.2.1', active: true,
+        last_seen_at: Math.floor((now - 5000) / 1000), records_received: 100, sender_mismatch: 0,
+        last_mismatch_ip: '' }],
       listener_statuses: [{ listen_addr: '0.0.0.0:6343', protocol_mode: 'sflow', records_decoded: 100,
         decode_errors: 0, unknown_exporter: 0, template_misses: 0, source_count: 1 }],
       ...(mode === 'qd-status-none' ? {} : { interfaces: ['eth1', 'eth2'] }),
@@ -1324,13 +1330,15 @@ function flowSession(mode: string, now: number) {
   )
   const sources: any[] = ['qh-empty', 'qd-empty', 'null'].includes(mode) ? [] : [
     { id: 1, listener_id: 1, name: 'Router IPv4', device_ip: '192.0.2.1/32', sample_mode: 'force',
-      sample_rate: 1000, description: 'Core exporter', enabled: true, created_at: iso(-86400000) },
+      sample_rate: 1000, description: 'Core exporter', enabled: true, created_at: iso(-86400000),
+      sender_ip: '', verify_sender: false },
     { id: 2, listener_id: 1, name: 'Router IPv6', device_ip: '2001:db8::1/128', sample_mode: 'auto',
-      sample_rate: 0, description: 'IPv6 exporter', enabled: false, created_at: iso(-86400000) },
+      sample_rate: 0, description: 'IPv6 exporter', enabled: false, created_at: iso(-86400000),
+      sender_ip: '2001:db8::20', verify_sender: true },
   ]
   if (qh && mode !== 'qh-empty') sources.push({ id: 3, listener_id: 1, name: 'Standby exporter',
     device_ip: '198.51.100.2/32', sample_mode: 'none', sample_rate: 1, description: '',
-    enabled: true, created_at: iso(-86400000) })
+    enabled: true, created_at: iso(-86400000), sender_ip: '', verify_sender: true })
   let listenerSequence = Math.max(0, ...listeners.map(r => r.id))
   let sourceSequence = Math.max(0, ...sources.map(r => r.id))
   const send = (body: any, status = 200): MockResult => ({ status, body: JSON.parse(JSON.stringify(body)) })
@@ -1371,9 +1379,13 @@ function flowSession(mode: string, now: number) {
         listener_statuses: [{ listen_addr: id === 'flow-d' ? ':4739' : '0.0.0.0:6343',
           protocol_mode: id === 'flow-d' ? 'ipfix' : 'sflow', records_decoded: 18432117,
           decode_errors: 3, unknown_exporter: 2, template_misses: 1, source_count: 3 }],
-        source_statuses: [{ device_ip: '192.0.2.1', active: true, last_seen_at: Math.floor(now / 1000),
-          records_received: 100 }, { device_ip: '2001:db8::1', active: false,
-          last_seen_at: Math.floor(now / 1000) - 90, records_received: 0 }],
+        source_statuses: [{ listen_addr: '0.0.0.0:6343', device_ip: '192.0.2.1', active: true,
+          last_seen_at: Math.floor(now / 1000), records_received: 100, sender_mismatch: 0, last_mismatch_ip: '' },
+        { listen_addr: '0.0.0.0:6343', device_ip: '2001:db8::1', active: false,
+          last_seen_at: Math.floor(now / 1000) - 90, records_received: 0,
+          sender_mismatch: 0, last_mismatch_ip: '' },
+        ...(mode === 'qh-sender' ? [{ listen_addr: '0.0.0.0:6343', device_ip: '198.51.100.2', active: false,
+          last_seen_at: 0, records_received: 0, sender_mismatch: 12, last_mismatch_ip: '198.51.100.7' }] : [])],
       })
     }
     const match = /^\/api\/flow-(listeners|sources)(?:\/(\d+))?$/.exec(path)
@@ -1404,6 +1416,8 @@ function flowSession(mode: string, now: number) {
     }
     if (method !== 'POST' && method !== 'PUT') return
     if (method === 'PUT' && !old) return fail(notFound, 404)
+    if (!isListener && (body.sender_ip != null && typeof body.sender_ip !== 'string'
+      || body.verify_sender != null && typeof body.verify_sender !== 'boolean')) return fail('invalid request body')
     const creating = method === 'POST'
     const row = isListener ? {
       node_id: creating ? body.node_id ?? '' : old.node_id,
@@ -1414,6 +1428,8 @@ function flowSession(mode: string, now: number) {
       name: body.name ?? '', device_ip: body.device_ip ?? '', sample_mode: body.sample_mode ?? '',
       sample_rate: body.sample_rate ?? 0, description: body.description ?? '',
       enabled: body.enabled ?? old?.enabled ?? false,
+      sender_ip: body.sender_ip ?? old?.sender_ip ?? '',
+      verify_sender: body.verify_sender ?? old?.verify_sender ?? true,
     }
     let normalized: string | null = null
     if (isListener) {
@@ -1442,6 +1458,11 @@ function flowSession(mode: string, now: number) {
       if (!row.device_ip) return fail('device_ip is required')
       normalized = inetText(row.device_ip)
       if (normalized === null) return fail('device_ip must be a valid IPv4 or IPv6 address')
+      if (row.sender_ip) {
+        const sender = inetText(row.sender_ip)
+        if (sender === null) return fail('sender_ip must be a valid IPv4 or IPv6 address')
+        row.sender_ip = sender.replace(/\/\d+$/, '').replace(/^::ffff:(?=\d+\.)/, '')
+      }
       if (!['auto', 'force', 'none'].includes(row.sample_mode!)) {
         return fail("sample_mode must be 'auto', 'force', or 'none'")
       }
@@ -1449,6 +1470,12 @@ function flowSession(mode: string, now: number) {
         return fail("sample_rate must be > 0 when sample_mode is 'force'")
       }
       if (creating && !listeners.some(l => l.id === row.listener_id)) return fail('listener_id not found')
+      const plain = (ip: string) => ip.replace(/\/\d+$/, '').replace(/^::ffff:(?=\d+\.)/, '')
+      // An identical address is left to the unique constraint below (409).
+      if ((creating || old.device_ip !== normalized) && sources.some(s => s.id !== id && s.listener_id === row.listener_id
+        && s.device_ip !== normalized && plain(s.device_ip) === plain(normalized!))) {
+        return fail('device_ip already exists on this listener')
+      }
       if (row.sample_rate! < -2147483648 || row.sample_rate! > 2147483647) return fail('database error', 500)
     }
     const newID = creating ? (isListener ? ++listenerSequence : ++sourceSequence) : id

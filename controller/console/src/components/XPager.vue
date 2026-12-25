@@ -8,10 +8,13 @@ const props = withDefaults(defineProps<{
   total?: number
   hasNext?: boolean
   busy?: boolean
-}>(), { pageSize: 20 })
+  maxPage?: number
+}>(), { pageSize: 20, maxPage: Infinity })
 const emit = defineEmits<{ 'update:modelValue': [value: number] }>()
 const { t } = useI18n()
-const pages = computed(() => Math.max(1, Math.ceil((props.total || 0) / props.pageSize)))
+const pages = computed(() => Math.min(props.maxPage, Math.max(1, Math.ceil((props.total || 0) / props.pageSize))))
+const capped = computed(() => props.modelValue >= props.maxPage
+  && (props.total !== undefined ? props.total > props.maxPage * props.pageSize : !!props.hasNext))
 const visible = computed(() => Array.from(
   { length: Math.min(7, pages.value) },
   (_, i) => Math.max(1, Math.min(props.modelValue - 3, pages.value - 6)) + i,
@@ -45,10 +48,11 @@ const visible = computed(() => Array.from(
     <button
       type="button"
       class="btn sm"
-      :disabled="busy || (total !== undefined ? modelValue >= pages : !hasNext)"
+      :disabled="busy || modelValue >= maxPage || (total !== undefined ? modelValue >= pages : !hasNext)"
       @click="emit('update:modelValue', modelValue + 1)"
     >
       {{ t('common.next') }}
     </button>
+    <span v-if="capped" class="muted">{{ t('common.pageLimit') }}</span>
   </div>
 </template>

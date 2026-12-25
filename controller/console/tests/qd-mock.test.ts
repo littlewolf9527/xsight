@@ -17,8 +17,9 @@ it('Go fixture status nine conditional branches have values possible in their ha
     'stats_age_seconds', 'uptime_seconds'])
   expect(s.flow_metrics).toEqual({ decode_errors: 0, unknown_exporter: 0, template_misses: 0,
     updated_at: '2026-10-28T11:59:55.000Z' })
-  expect(s.source_statuses).toEqual([{ device_ip: '192.0.2.1', active: true, last_seen_at: 1793188795,
-    records_received: 100 }])
+  expect(s.source_statuses).toEqual([{ listen_addr: '0.0.0.0:6343', device_ip: '192.0.2.1', active: true, last_seen_at: 1793188795,
+    records_received: 100,
+    sender_mismatch: 0, last_mismatch_ip: '' }])
   expect(s.listener_statuses).toEqual([{ listen_addr: '0.0.0.0:6343', protocol_mode: 'sflow', records_decoded: 100,
     decode_errors: 0, unknown_exporter: 0, template_misses: 0, source_count: 1 }])
 })

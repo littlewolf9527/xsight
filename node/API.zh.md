@@ -300,11 +300,13 @@ Node 应用 ConfigPush 后通过 ControlStream 发送给 Controller。
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `device_ip` | string | 导出器 IP 地址（与 UDP 源地址匹配） |
+| `device_ip` | string | 导出器 IP 地址。NetFlow 和 IPFIX 与 UDP 源地址匹配，sFlow 与报文内的 agent 地址匹配 |
 | `sample_mode` | string | `"auto"`（使用记录中的采样率）、`"force"`（覆盖）或 `"none"`（rate=1） |
 | `sample_rate` | int32 | 覆盖采样率（sample_mode=`"force"` 时使用） |
 | `name` | string | 可读显示名称 |
 | `enabled` | bool | 此源是否启用 |
+| `sender_ip` | string | 仅用于 sFlow：预期的 UDP 源地址。留空表示 `device_ip` |
+| `verify_sender` | bool | 仅用于 sFlow：丢弃 UDP 源地址不符的报文。早于此字段的节点会忽略它 |
 
 ---
 
@@ -332,11 +334,14 @@ Node 在 `Handshake` 消息中带上 `api_key`。Controller 按 `node_id` 查已
 
 流式 RPC 本身不带凭证：
 
-- `StatsStream`、`SampleStream`、`CriticalEventStream` 逐条检查消息里自报的 `node_id`：只要该节点自本 Controller 进程启动以来任何时候完成过一次 Handshake，即放行。检查与 TCP 连接无关；节点断开或之后被停用，这条记录也不会清除。否则流以 `Unauthenticated` `handshake required` 结束。
-- `ControlStream` 按 Handshake 时记录的对端地址映射到节点。来自未知地址的流会被接受，但收不到配置下发。
+- Handshake 成功后，该 TCP 连接绑定到一个节点。同一连接不能改用别的 `node_id`，每条新连接都要重新 Handshake。
+- `StatsStream`、`SampleStream`、`CriticalEventStream` 逐条核对消息里的 `node_id` 与绑定的节点。没有有效绑定时，流以 `Unauthenticated` `handshake required` 结束；`node_id` 不符时以 `PermissionDenied` 结束。
+- `ControlStream` 使用同一绑定。未 Handshake 的连接上，流会被接受，但收不到配置下发，发来的 ACK 被忽略。
+- 在 Controller 上停用或删除节点，会关闭它的全部连接。Node 按退避重连，并收到拒绝原因。
+- Handshake 与各条流必须共用一条 TCP 连接。不支持会把它们拆开的 L7 代理；TCP 转发和隧道不受影响。
 
 ### 安全说明
 
 - **明文传输。** Node 以 insecure 凭证拨号，Controller 的 gRPC 服务未启用 TLS。`api_key`、统计和采样都以明文过网，密钥按普通字符串比较。
-- **身份靠自报。** 某个 `node_id` 握手成功一次后，任何能连到 gRPC 端口的客户端都能以该 `node_id` 发送统计或采样。
+- **密钥是唯一凭证。** 能读到明文链路的人可以复制密钥，并以该节点的身份完成 Handshake。
 - **只在可信网络内部署。** Controller 与 Node 之间的链路应放在可信的管理网或加密隧道（如 WireGuard、IPsec）内，并用防火墙把 gRPC 端口（缺省 50051）限制为只对节点地址开放。不要暴露到公网。

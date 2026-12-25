@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"net/netip"
 	"time"
@@ -52,14 +53,36 @@ func queryTimeseries(deps Dependencies) gin.HandlerFunc {
 		if !parseTimeseriesDstIP(c, &filter) {
 			return
 		}
+		if msg := validateTimeseriesRange(filter); msg != "" {
+			errResponse(c, http.StatusBadRequest, msg)
+			return
+		}
 
-		points, err := deps.Store.Stats().QueryTimeseries(c, filter)
+		points, err := deps.Store.Stats().QueryTimeseries(c.Request.Context(), filter)
 		if err != nil {
 			dbError(c, "", err)
 			return
 		}
 		ok(c, points)
 	}
+}
+
+func validateTimeseriesRange(filter store.TimeseriesFilter) string {
+	to := filter.To
+	if to.IsZero() {
+		to = time.Now()
+	}
+	maxSpan, limit := 31*24*time.Hour, "31 days"
+	switch filter.Resolution {
+	case "5s":
+		maxSpan, limit = 24*time.Hour, "24h"
+	case "1h":
+		maxSpan, limit = 400*24*time.Hour, "400 days"
+	}
+	if to.Sub(filter.From) > maxSpan {
+		return fmt.Sprintf("queries at resolution %q are limited to %s", filter.Resolution, limit)
+	}
+	return ""
 }
 
 // parseTimeseriesDstIP applies the bounded raw-table query contract only when

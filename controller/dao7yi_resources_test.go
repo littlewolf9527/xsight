@@ -40,11 +40,32 @@ func TestDao7yi_H1_HTTPServerClosedNotFatal(t *testing.T) {
 		t.Errorf("ErrServerClosed fatal calls=%d want=0", fatals)
 	}
 
+	if got := httpServerTimeouts(t)["ReadHeaderTimeout"]; got != 10*time.Second {
+		t.Errorf("ReadHeaderTimeout=%v want 10s", got)
+	}
+}
+
+func TestHTTP_G7_ServerTimeouts(t *testing.T) {
+	got := httpServerTimeouts(t)
+	for key, want := range map[string]time.Duration{
+		"ReadHeaderTimeout": 10 * time.Second,
+		"ReadTimeout":       30 * time.Second,
+		"IdleTimeout":       120 * time.Second,
+	} {
+		if got[key] != want {
+			t.Errorf("%s=%v want %v", key, got[key], want)
+		}
+	}
+}
+
+func httpServerTimeouts(t *testing.T) map[string]time.Duration {
+	t.Helper()
 	f, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	count := 0
+	timeouts := make(map[string]time.Duration)
 	ast.Inspect(f, func(n ast.Node) bool {
 		a, ok := n.(*ast.AssignStmt)
 		if !ok || len(a.Lhs) != 1 || len(a.Rhs) != 1 {
@@ -55,20 +76,24 @@ func TestDao7yi_H1_HTTPServerClosedNotFatal(t *testing.T) {
 			return true
 		}
 		u, ok := a.Rhs[0].(*ast.UnaryExpr)
-		if !ok {
+		if !ok || u.Op != token.AND {
 			t.Fatal("httpSrv must be explicit server")
 		}
 		lit, ok := u.X.(*ast.CompositeLit)
-		if !ok {
+		if !ok || dao13aExprName(lit.Type) != "http.Server" {
 			t.Fatal("httpSrv must be server literal")
 		}
+		count++
 		for _, e := range lit.Elts {
 			kv := e.(*ast.KeyValueExpr)
 			key := kv.Key.(*ast.Ident).Name
-			if key == "ReadTimeout" || key == "WriteTimeout" {
+			if key == "WriteTimeout" {
 				t.Errorf("unexpected total timeout %s", key)
 			}
-			if key == "ReadHeaderTimeout" {
+			if key == "ReadHeaderTimeout" || key == "ReadTimeout" || key == "IdleTimeout" {
+				if _, exists := timeouts[key]; exists {
+					t.Fatalf("duplicate %s", key)
+				}
 				// Evaluate the actual literal expression with time.Second's Go constant.
 				pkg := types.NewPackage("dao7", "dao7")
 				tp := types.NewPackage("time", "time")
@@ -79,17 +104,18 @@ func TestDao7yi_H1_HTTPServerClosedNotFatal(t *testing.T) {
 					t.Fatal(err)
 				}
 				value, ok := constant.Int64Val(info.Types[kv.Value].Value)
-				if !ok || time.Duration(value) != 10*time.Second {
-					t.Errorf("ReadHeaderTimeout=%d want 10s", value)
+				if !ok {
+					t.Fatalf("invalid %s", key)
 				}
-				count++
+				timeouts[key] = time.Duration(value)
 			}
 		}
 		return true
 	})
 	if count != 1 {
-		t.Errorf("ReadHeaderTimeout count=%d want=1", count)
+		t.Errorf("httpSrv count=%d want=1", count)
 	}
+	return timeouts
 }
 
 func TestDao7yi_H2_ShutdownOrder(t *testing.T) {

@@ -110,7 +110,8 @@ export function createData(now = Date.now()) {
   const listeners: Row[] = [{ id: 1, node_id: 'flow-c', listen_address: '0.0.0.0:6343',
     protocol_mode: 'sflow', enabled: true, description: 'Service flow input', created_at }]
   const sources: Row[] = [{ id: 1, listener_id: 1, name: 'Router A', device_ip: '203.0.113.254',
-    sample_mode: 'auto', sample_rate: 1000, description: 'Service uplink', enabled: true, created_at }]
+    sample_mode: 'auto', sample_rate: 1000, description: 'Service uplink', enabled: true, created_at,
+    sender_ip: '', verify_sender: true }]
   const users: Row[] = ['demo', 'ops-admin'].map((username, i) => ({ id: i + 1, username,
     role: i ? 'admin' : 'viewer', enabled: true, created_at, updated_at }))
   const audit: Row[] = [{ id: 1, user_id: 2, entity_type: 'webhook_connector', entity_id: 1, action: 'update',

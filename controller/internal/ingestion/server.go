@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 
 	pb "github.com/littlewolf9527/xsight/controller/internal/pb"
 )
@@ -19,7 +20,12 @@ type Server struct {
 }
 
 func NewServer(handler *GRPCHandler) *Server {
-	srv := grpc.NewServer()
+	return newServer(handler)
+}
+
+func newServer(handler *GRPCHandler, options ...grpc.ServerOption) *Server {
+	creds := sessionCredentials{insecure.NewCredentials(), handler}
+	srv := grpc.NewServer(append(options, grpc.Creds(creds))...)
 	pb.RegisterXSightServiceServer(srv, handler)
 	return &Server{
 		grpcServer: srv,

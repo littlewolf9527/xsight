@@ -35,6 +35,31 @@ var WebhookTransport http.RoundTripper = func() *http.Transport {
 	return t
 }()
 
+type NoRedirectTransport struct {
+	Base http.RoundTripper
+}
+
+func (t NoRedirectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.Base.RoundTrip(req)
+	// net/http parses Location before CheckRedirect and includes malformed URLs in errors.
+	if err == nil && resp != nil && resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.StatusCode != http.StatusNotModified {
+		if resp.Body != nil {
+			resp.Body.Close()
+		}
+		resp.Body = http.NoBody
+		resp.ContentLength = 0
+		resp.Header.Del("Location")
+	}
+	return resp, err
+}
+
+func RedirectMessage(status int) string {
+	if status < 300 || status >= 400 {
+		return ""
+	}
+	return fmt.Sprintf("endpoint returned a redirect (HTTP %d); configure the final URL", status)
+}
+
 var errWebhookRequest = errors.New("request build failed")
 
 func safeWebhookError(statusCode int, err error) string {

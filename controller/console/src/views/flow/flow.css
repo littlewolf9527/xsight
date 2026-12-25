@@ -34,6 +34,8 @@
 .fl-footer p { margin: 0; }
 .fl-footer .toolbar { justify-content: flex-end; }
 .fl-back { margin-bottom: 16px; }
+.fl-unverified { margin-left: 6px; }
+.fl-mismatch { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; font-size: 12px; }
 .fl-source-status { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 @media (max-width: 640px) {
   .fl-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -42,3 +44,4 @@
   .fl-table .empty, .fl-source-table .empty { text-align: left; }
   .fl-page .page-head { align-items: flex-start; gap: 16px; }
 }
+.fl-form .seg button { white-space: nowrap; }

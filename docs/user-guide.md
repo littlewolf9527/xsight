@@ -223,6 +223,8 @@ The table uses API attribute/operator names. The console displays labels such as
 
 **Webhook connectors:** Name, URL, Method, Headers (JSON object), Timeout (ms) (1–10000 ms; a call never waits longer than 10 s), Global, Enabled. A **global** webhook receives every attack event without being part of a response. Header values are masked when read back; to keep them, leave the mask unchanged when editing. **Test** sends a test request.
 
+Enter the final URL for webhooks and the final API base URL for xDrop. Neither connector follows redirects, including during tests. If you get a redirect error, update the URL and test again.
+
 **Shell connectors:** Name, Command (absolute path starting with `/`), Default arguments, Timeout (ms) (1–30000; each action is capped at about 30 s), Enabled. Extra Arguments on the action are appended to the defaults; supported placeholders include `{ip}`, `{prefix}`, `{decoder}`, `{severity}`, `{peak_pps}`, `{attack_id}` and `{dominant_src_port}`. Unknown placeholders are rejected on save. `pass_stdin` (when true, the event is written as JSON to the script’s standard input) is API-only: console-created connectors use `false`, and console edits preserve the stored value. Shell has no Test button.
 
 Webhook Method is POST / PUT / PATCH. Changing URL requires re-entering every header value; clearing the entire Headers field deletes all headers. New Webhook, XDrop and Shell connectors are always enabled; only BGP offers an Enabled switch on create. Connectors also includes **Legacy Webhooks (read only)**.
@@ -325,6 +327,14 @@ The sidebar can collapse, shows Actions: Auto / Observe with help text, and refr
 
 **Flow controls.** Listener addresses use `:port` or `host:port`, with protocol `auto` / `sflow` / `netflow` / `ipfix`. Source device IPs cannot contain CIDR suffixes; sampling modes are `auto` / `force` / `none`. A source with no records for 60 seconds is Offline. Health counters are Decode errors / Unknown exporters / Template misses; Sources {count} opens the source drawer. Admins can use inline enable switches; deleting a listener also deletes its sources.
 
+**After registering or re-enabling a source.** NetFlow v9 and IPFIX records appear once the exporter sends its next template. The node keeps templates and sampling rates in memory, so the same wait applies after a node restart. In `auto` sampling mode, the node uses a multiplier of 1 until the exporter resends its sampling rate in Options records. This can undercount sampled traffic. The node applies the new rate automatically when it arrives. For accurate counts from the first decoded record, use `force` with the exporter's actual rate.
+
+**Reading the Flow counters.** For NetFlow and IPFIX, register the UDP source IP. For sFlow, register the agent IP in the datagram. When the listener identifies an unregistered or disabled source, it discards the datagram before decoding and increments Unknown exporters once, regardless of the number of samples. The Template misses counter stays unchanged. If a source is disabled during decoding, each remaining record counts separately. An `auto` listener combines the counts across protocols.
+
+**sFlow sender verification.** Verification is on by default for new sources. Existing sources keep their previous behavior. If the exporter sends from a different address than its agent IP, enter the UDP source address seen by the node in **Sender IP**. Leave it blank to require the agent IP. The node drops mismatched datagrams before decoding and reports the count and most recent sender IP for that source. NetFlow and IPFIX ignore both settings.
+
+Upgrade the nodes before or alongside the controller, then enable verification. Older nodes can show **Synced** while ignoring the new settings. A sender that can spoof the expected UDP source IP can pass this check. Use a firewall or a private network to isolate the path between exporters and nodes.
+
 **Users and audit.** Existing usernames cannot be changed in the console; new users are enabled with role viewer by default. The last enabled admin cannot be deleted, demoted or disabled: the backend returns 409 `at least one enabled admin is required`, and the console also guards these operations. Audit Log filters by entity type, user and local start/end time (e.g. `2026-10-27 08:00`); click a row for details. Requests use 51 rows and offset steps of 50 to detect the next page.
 
 **Active Mitigations status:**
@@ -382,7 +392,7 @@ All 23 xSight metrics (`controller/internal/metrics/metrics.go`):
 | `xsight_startup_cleanup_total` | counter | `kind`, `outcome` | cleanup of attacks that ended while the controller was down; alert on `failed` |
 | `xsight_ended_sweep_total` | counter | `kind`, `outcome` | follow-up check after each attack ends; alert on `failed` |
 | `xsight_config_publish_failures_total` | counter | `stage` | config saved but rebuild or push to nodes failed |
-| `xsight_grpc_identity_rejects_total` | counter | `stream` | node reports refused because the node had not completed a handshake |
+| `xsight_grpc_identity_rejects_total` | counter | `stream` | node reports refused because the connection had no valid handshake or the node ID did not match it |
 | `xsight_ring_estimated_memory_bytes` | gauge | — | estimated ring buffer memory |
 
 Gauges read from the database are collected at scrape time with a 5-second timeout; when the database is slow they are missing from that scrape.
@@ -460,7 +470,8 @@ Roles: `admin` can change everything; `viewer` and `operator` are read-only. Log
 | Nothing in the action log | no response bound, response disabled, or Execution = Manual | template default response / rule response; action Execution |
 | `mode_observe` | `action_engine.mode` is `observe` | set `auto`, restart |
 | `precondition_not_matched` | a precondition failed (the note names it) | preconditions; flow-based ones need samples |
-| `first_match_suppressed` | an earlier action of the same type ran | priorities |
+| `precondition_lookup_failed` | the engine could not load the action’s preconditions and skipped it | check database connectivity and the controller log |
+| `first_match_suppressed` | an earlier action of the same type took the first match | priorities and earlier lookup failures |
 | `outbound_block_forbidden` | xDrop / BGP on an outbound attack | use webhook / shell for outbound rules |
 | `decoder_not_xdrop_compatible` | xDrop on an `ip` / `ip_other` attack | use BGP, or rules with specific decoders |
 | `connector_disabled` / `no_connector` | connector disabled or not set | Connectors |
@@ -521,7 +532,7 @@ Open **Active Mitigations**, select the entry and use **Force Withdraw** (BGP) o
 
 - **Manual execution does not run.** When Execution = Manual is selected, the editor warns: “Manual actions do not run (manual triggering is not available yet).”
 - **Unknown configuration keys are ignored.** Misspelled keys in either YAML file are accepted without a warning. `log.level`, `action_engine.xdrop_api`, `action_engine.xdrop_api_key` and `bpf.path` are read but have no effect.
-- **No TLS between nodes and controller.** gRPC is plaintext and reports are accepted by node ID after a handshake; keep port 50051 on a trusted network or a tunnel.
+- **No TLS between nodes and controller.** gRPC is plaintext, including the node API key; keep port 50051 on a trusted network or a tunnel.
 - **`CriticalEventStream` is not implemented** on the node.
 - **SQLite is not implemented.**
 - **XDP mode needs x86_64 and Linux 5.18+.**

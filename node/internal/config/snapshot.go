@@ -33,10 +33,12 @@ type SnapshotFlowListener struct {
 
 // SnapshotFlowSource is a persisted flow source config (v3.0).
 type SnapshotFlowSource struct {
-	DeviceIP   string `json:"device_ip"`
-	SampleMode string `json:"sample_mode"`
-	SampleRate int    `json:"sample_rate"`
-	Name       string `json:"name"`
+	DeviceIP     string `json:"device_ip"`
+	SenderIP     string `json:"sender_ip"`
+	VerifySender bool   `json:"verify_sender"`
+	SampleMode   string `json:"sample_mode"`
+	SampleRate   int    `json:"sample_rate"`
+	Name         string `json:"name"`
 }
 
 // Snapshot is the persisted Controller config.

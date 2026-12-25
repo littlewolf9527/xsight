@@ -46,9 +46,15 @@ type xdropDeleteResult struct {
 var xdropErrorURL = regexp.MustCompile(`(?i)https?://[^\s<>"']+`)
 
 func redactXDropError(detail, key string) string {
-	detail = xdropErrorURL.ReplaceAllString(detail, "<url>")
+	return redactXDropKey(xdropErrorURL.ReplaceAllString(detail, "<url>"), key)
+}
+
+func redactXDropKey(detail, key string) string {
 	if key != "" {
 		detail = strings.ReplaceAll(detail, key, "[redacted]")
+	}
+	if trimmed := strings.TrimSpace(key); trimmed != "" && trimmed != key {
+		detail = strings.ReplaceAll(detail, trimmed, "[redacted]")
 	}
 	return detail
 }
@@ -91,19 +97,23 @@ func deleteXDropClaim(conn store.XDropConnector, k xdropRuleKey) (result xdropDe
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "xsight-controller/1.0")
 	SetXDropAuth(req, conn.APIKey)
-	client := &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Timeout: timeout, Transport: NoRedirectTransport{Base: http.DefaultTransport}}
 	resp, err := client.Do(req)
 	if err != nil {
 		return xdropDeleteResult{Error: xdropTransportError(http.MethodDelete, err)}
 	}
 	defer resp.Body.Close()
 	result.HTTPStatus = resp.StatusCode
+	if message := RedirectMessage(resp.StatusCode); message != "" {
+		result.Error = errors.New(message)
+		return result
+	}
 	if resp.StatusCode == http.StatusNoContent {
 		result.RemoteReleased = true
 		return result
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	detail := truncateStr(redactXDropError(XDropHTTPError(resp.StatusCode, body), conn.APIKey), 1024)
+	detail := truncateStr(XDropHTTPError(resp.StatusCode, body, conn.APIKey), 1024)
 	if resp.StatusCode == http.StatusNotFound {
 		detail += "; DELETE route not found; check connector API URL (expected versioned API base)"
 	} else if resp.StatusCode < 400 {
@@ -147,18 +157,21 @@ func validateXDropClaim(conn store.XDropConnector, body []byte) (result xdropVal
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "xsight-controller/1.0")
 	SetXDropAuth(req, conn.APIKey)
-	client := &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Timeout: timeout, Transport: NoRedirectTransport{Base: http.DefaultTransport}}
 	resp, err := client.Do(req)
 	if err != nil {
 		return xdropValidateResult{Error: xdropTransportError(http.MethodPost, err)}
 	}
 	defer resp.Body.Close()
+	if message := RedirectMessage(resp.StatusCode); message != "" {
+		return xdropValidateResult{Error: fmt.Errorf("xDrop POST validate: %s", message)}
+	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return xdropValidateResult{Error: xdropTransportError(http.MethodPost, err)}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return xdropValidateResult{Error: fmt.Errorf("xDrop POST validate: %s", truncateStr(redactXDropError(XDropHTTPError(resp.StatusCode, data), conn.APIKey), 1024))}
+		return xdropValidateResult{Error: fmt.Errorf("xDrop POST validate: %s", truncateStr(XDropHTTPError(resp.StatusCode, data, conn.APIKey), 1024))}
 	}
 	var envelope struct {
 		Results []struct {
@@ -430,6 +443,9 @@ func (e *Engine) recoverSyntheticXDrop(ctx context.Context, conn store.XDropConn
 		}
 	}
 	all.detail = "synthetic failed-create closed locally"
+	if all.result.Error != nil {
+		all.detail = "synthetic failed-create not closed"
+	}
 	if len(details) > 0 {
 		all.detail += "; " + strings.Join(details, "; ")
 	}

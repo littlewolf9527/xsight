@@ -18,7 +18,10 @@ describe('G-units user body and validation', () => {
   })
   it.each([
     ['', '', false, 'users.needUsername'], ['  ', 'parity-only-1', false, 'users.needUsername'],
-    ['ops', '', false, 'users.needPassword'], ['ops', ' ', false, ''],
+    ['ops', '', false, 'users.needPassword'], ['ops', ' ', false, 'users.passwordLength'],
+    ['ops', 'x'.repeat(7), false, 'users.passwordLength'], ['ops', 'x'.repeat(8), false, ''],
+    ['ops', 'x'.repeat(72), true, ''], ['ops', '中'.repeat(25), true, 'users.passwordLength'],
+    ['ops', ' ' + 'x'.repeat(72) + ' ', true, ''], ['ops', ' ' + 'x'.repeat(72), false, 'users.passwordLength'],
     ['ops', ' ', true, 'users.blankPassword'], ['ops', '', true, ''],
   ])('validation %j %j edit=%s', (username, password, edit, expected) => {
     expect(userValidation({ ...form, username, password }, edit ? admin : undefined)).toBe(expected)

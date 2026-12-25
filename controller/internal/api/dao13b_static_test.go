@@ -98,14 +98,17 @@ func TestDao13b_G2(t *testing.T) {
 				return true
 			}
 			found++
-			if len(c.Args) != 2 {
-				t.Errorf("api.Use arguments=%d want=2", len(c.Args))
+			want := []string{"authMiddleware", "requireAdminForWrites", "limitBody"}
+			if len(c.Args) != len(want) {
+				t.Errorf("api.Use arguments=%d want=%d", len(c.Args), len(want))
 				return true
 			}
-			a, okA := c.Args[0].(*ast.CallExpr)
-			b, okB := c.Args[1].(*ast.CallExpr)
-			if !okA || !okB || dao13bExpr(a.Fun) != "authMiddleware" || dao13bExpr(b.Fun) != "requireAdminForWrites" {
-				t.Errorf("middleware order=%s", dao13bExpr(c))
+			for i, name := range want {
+				call, ok := c.Args[i].(*ast.CallExpr)
+				if !ok || dao13bExpr(call.Fun) != name {
+					t.Errorf("middleware order=%s", dao13bExpr(c))
+					break
+				}
 			}
 			return true
 		})

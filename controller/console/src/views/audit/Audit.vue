@@ -7,7 +7,7 @@ import XListbox from '../../components/XListbox.vue'
 import XPager from '../../components/XPager.vue'
 import XPill from '../../components/XPill.vue'
 import AuditDrawer from './AuditDrawer.vue'
-import { actionTone, auditQuery, auditTime, diffPreview, entityTypes, userLabel,
+import { AUDIT_MAX_PAGE, actionTone, auditQuery, auditTime, diffPreview, entityTypes, userLabel,
   entityLabel, actionLabel } from './data'
 import type { AuditFilters, AuditRow } from './data'
 import { rawError } from '../users/data'
@@ -118,7 +118,7 @@ const columns = ['id', 'user', 'entityType', 'entityId', 'action', 'version', 'c
       </tbody></table></div>
       <div class="au-pager"><span class="sub">{{ t('audit.page', { page }) }}</span>
         <span v-if="loading" class="sub">{{ t('common.loading') }}</span>
-        <XPager :model-value="page" :has-next="hasNext" :busy="loading" @update:model-value="load($event, false)" />
+        <XPager :model-value="page" :has-next="hasNext" :max-page="AUDIT_MAX_PAGE" :busy="loading" @update:model-value="load($event, false)" />
       </div>
     </section>
     <AuditDrawer v-if="selected" v-model="open" :row="selected" :users="users" />

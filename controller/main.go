@@ -375,6 +375,7 @@ func main() {
 		Store:         iStore,
 		ConfigPub:     configPub,
 		NodeState:     nodeState,
+		NodeSessions:  handler,
 		ThreshTree:    threshTree,
 		Tracker:       attackTracker,
 		ActionEngine:  actionEngine,
@@ -388,7 +389,13 @@ func main() {
 	webFS, _ := fs.Sub(webDist, webRoot)
 	api.ServeSPA(router, webFS)
 
-	httpSrv := &http.Server{Addr: cfg.Listen.HTTP, Handler: router, ReadHeaderTimeout: 10 * time.Second}
+	httpSrv := &http.Server{
+		Addr:              cfg.Listen.HTTP,
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
 	go func() {
 		log.Printf("http: listening on %s", cfg.Listen.HTTP)
 		_ = serveHTTP(httpSrv)

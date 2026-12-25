@@ -5,7 +5,7 @@
 
   <p>Distributed DDoS detection and response platform built on XDP/eBPF — wire-speed traffic analysis with automated mitigation.</p>
 
-  [![Go](https://img.shields.io/badge/Go-1.25%2B-00ADD8?logo=go)](https://go.dev)
+  [![Go](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go)](https://go.dev)
   [![Vue](https://img.shields.io/badge/Vue-3-4FC08D?logo=vuedotjs)](https://vuejs.org)
   [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
   [![Built with Claude Code](https://img.shields.io/badge/Built%20with-Claude%20Code-orange?logo=anthropic)](https://claude.com/product/claude-code)
@@ -134,9 +134,9 @@ xsight/
 
 | Component | Requirements |
 |-----------|-------------|
-| Controller | Go 1.25+, Node.js 22.12+ to build (console tests need 22.22.2+ or 24.15+), PostgreSQL 15+ with TimescaleDB 2.x (required) |
-| Node (XDP mode) | Linux 5.18+ (the XDP program uses `bpf_xdp_load_bytes`; verified on Debian 13 / kernel 6.12), x86_64 only, Go 1.24+, clang/llvm 11+, bpftool (generates `vmlinux.h`) and libbpf headers, root / CAP_NET_ADMIN + CAP_BPF |
-| Node (Flow mode) | Linux x86_64, Go 1.24+; no XDP attach at runtime, but the build needs the same BPF toolchain as XDP mode |
+| Controller | Go 1.26+, Node.js 22.12+ to build (console tests need 22.22.2+ or 24.15+), PostgreSQL 15+ with TimescaleDB 2.x (required) |
+| Node (XDP mode) | Linux 5.18+ (the XDP program uses `bpf_xdp_load_bytes`; verified on Debian 13 / kernel 6.12), x86_64 only, Go 1.26+, clang/llvm 11+, bpftool (generates `vmlinux.h`) and libbpf headers, root / CAP_NET_ADMIN + CAP_BPF |
+| Node (Flow mode) | Linux x86_64, Go 1.26+; no XDP attach at runtime, but the build needs the same BPF toolchain as XDP mode |
 
 **Hardware (Controller — includes PostgreSQL + TimescaleDB):**
 
@@ -217,7 +217,7 @@ The last enabled admin cannot be deleted, demoted or disabled; the API returns 4
 
 ### The Controller–Node link is not encrypted
 
-gRPC between Node and Controller is plaintext, and after a node's first successful handshake the Controller accepts statistics by the `node_id` written in each message. Deploy the Controller and Nodes only on a trusted network or inside a VPN / encrypted tunnel, and firewall the gRPC port (default 50051). Details: [Node gRPC interface — Security Considerations](node/API.md#security-considerations).
+gRPC between Node and Controller is plaintext, including the node's API key. Deploy the Controller and Nodes only on a trusted network or inside a VPN / encrypted tunnel, and firewall the gRPC port (default 50051). Details: [Node gRPC interface — Security Considerations](node/API.md#security-considerations).
 
 ### xDrop port fields depend on flow samples
 

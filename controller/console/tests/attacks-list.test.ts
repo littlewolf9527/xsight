@@ -48,6 +48,12 @@ describe('G-list parameters and navigation', () => {
     expect(b.w.findComponent(XPager).props('modelValue')).toBe(2)
     expect(params(calls('/api/attacks').find(c => params(c).get('offset') === '50')!).get('offset')).toBe('50')
   })
+  it('never requests an offset the API rejects', async () => {
+    const { w } = await mountPage('/attacks?status=all&page=2002'); await flushPromises()
+    const offsets = calls('/api/attacks').map(c => Number(params(c).get('offset')))
+    expect(offsets).toContain(100000); expect(Math.max(...offsets)).toBe(100000)
+    expect(w.findComponent(XPager).props('maxPage')).toBe(2001)
+  })
   it('default status follows the active count and malformed URL values recover', async () => {
     const a = await mountPage('/attacks')
     expect(a.w.get('.chip[aria-pressed=true]').text()).toBe('进行中 7')

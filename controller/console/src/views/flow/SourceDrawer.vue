@@ -9,7 +9,8 @@ import XNumber from '../../components/XNumber.vue'
 import XSwitch from '../../components/XSwitch.vue'
 import XPill from '../../components/XPill.vue'
 import XConfirm from '../../components/XConfirm.vue'
-import { deleteSource, rawError, saveSource, sourceActive, sourceForm, sourceValidation, withoutPrefix } from './data'
+import { deleteSource, rawError, rejectedSender, saveSource, sourceActive, sourceForm, sourceValidation, usesSender,
+  withoutPrefix } from './data'
 import type { FlowStatus, Listener, Source } from './data'
 const props = defineProps<{ modelValue: boolean; listener: Listener; node: string; sources?: Source[];
   error: string; status?: FlowStatus }>()
@@ -31,10 +32,11 @@ const modes = computed(() => [
   .map(([value, label]) => ({ value: value!, label: label!, disabled: disabled.value })))
 watch(() => props.modelValue, open => { if (open) back() })
 function back() { view.value = 'list'; message.value = ''; confirm.value = undefined }
-function open(row?: Source, event?: MouseEvent) {
+function open(row?: Source, event?: MouseEvent, sender?: string) {
   if (event && (event.target as HTMLElement).closest('button,label,a,[role=alertdialog]')) return
   editing.value = row
   Object.assign(form, sourceForm(row))
+  if (sender) form.sender_ip = sender
   view.value = row ? 'edit' : 'new'
   message.value = ''
   confirm.value = undefined
@@ -87,10 +89,19 @@ async function remove(row: Source) {
           </tr></thead><tbody>
             <template v-for="row in sources" :key="row.id">
               <tr class="fl-source-row" :class="{ 'fl-disabled': !row.enabled }" @click="open(row, $event)">
-                <td class="fl-link">{{ row.name }}</td><td class="mono">{{ withoutPrefix(row.device_ip) }}</td>
-                <td><span v-if="sourceActive(row, status) === undefined" class="sub">—</span>
-                  <span v-else class="fl-source-status"><i class="dot" :class="{ ok: sourceActive(row, status) }" />
-                    {{ t(sourceActive(row, status) ? 'flow.online' : 'flow.offline') }}</span></td>
+                <td class="fl-link">{{ row.name }}</td><td><span class="mono">{{ withoutPrefix(row.device_ip) }}</span>
+                  <template v-if="usesSender(listener)">
+                    <XPill v-if="!row.verify_sender" class="fl-unverified" :title="t('flow.unverifiedHint')">
+                      {{ t('flow.unverified') }}</XPill>
+                    <span v-else-if="rejectedSender(row, listener, status)" class="fl-mismatch warn">
+                      {{ t('flow.senderRejected', { ip: rejectedSender(row, listener, status) }) }}
+                      <button v-if="isAdmin()" class="btn sm"
+                        @click="open(row, undefined, rejectedSender(row, listener, status))">
+                        {{ t('flow.useSender') }}</button></span>
+                  </template></td>
+                <td><span v-if="sourceActive(row, listener, status) === undefined" class="sub">—</span>
+                  <span v-else class="fl-source-status"><i class="dot" :class="{ ok: sourceActive(row, listener, status) }" />
+                    {{ t(sourceActive(row, listener, status) ? 'flow.online' : 'flow.offline') }}</span></td>
                 <td><XPill class="mono">{{ ({ auto: t('flow.modeAuto'), force: t('flow.modeForce'),
                   none: t('flow.modeNone') } as Record<string, string>)[row.sample_mode]
                   ?? row.sample_mode }}</XPill></td>
@@ -122,6 +133,16 @@ async function remove(row: Source) {
           <label class="field" :for="id + '-ip'"><span>{{ t('flow.deviceIP') }}</span>
             <input :id="id + '-ip'" v-model="form.device_ip" class="mono" placeholder="192.0.2.1"
               :disabled="disabled" autocomplete="off"><small class="sub">{{ t('flow.ipHint') }}</small></label>
+          <template v-if="usesSender(listener)">
+            <div class="field"><span>{{ t('flow.verifySender') }}</span>
+              <XSwitch :id="id + '-verify'" v-model="form.verify_sender" :disabled="disabled"
+                :label="t('flow.verifySender')" />
+              <small class="sub">{{ t(form.verify_sender ? 'flow.verifyHint' : 'flow.unverifiedHint') }}</small></div>
+            <label v-if="form.verify_sender" class="field" :for="id + '-sender'"><span>{{ t('flow.senderIP') }}</span>
+              <input :id="id + '-sender'" v-model="form.sender_ip" class="mono"
+                :placeholder="form.device_ip.trim() || '192.0.2.1'" :disabled="disabled" autocomplete="off">
+              <small class="sub">{{ t('flow.senderHint') }}</small></label>
+          </template>
           <div class="field"><span :id="id + '-mode'">{{ t('flow.sampleMode') }}</span>
             <XSeg v-model="form.sample_mode" :options="modes" :label="t('flow.sampleMode')"
               :aria-labelledby="id + '-mode'" /></div>

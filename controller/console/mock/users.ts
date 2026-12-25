@@ -1,3 +1,5 @@
+// @ts-expect-error Native Node contract runner requires the explicit .ts extension.
+import { trimGoSpace } from '../src/views/users/space.ts'
 type User = { id: number; username: string; role: string; enabled: boolean; created_at: string; updated_at: string }
 type Audit = { id: number; user_id: number | null; entity_type: string; entity_id: string; action: string;
   diff: any; delivery_version: number | null; created_at: string }
@@ -34,16 +36,16 @@ function time(raw: string | null) {
   if (!raw || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(raw)) return NaN
   return Date.parse(raw.replace(',', '.'))
 }
-// Go strings.TrimSpace delegates to unicode.IsSpace (Unicode White_Space).
-// U+0085 is included; U+FEFF and U+180E are not whitespace in Go.
-function trimGoSpace(value: string) {
-  return value.replace(/^[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/, '')
-    .replace(/[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/, '')
+const roles = ['admin', 'operator', 'viewer'], roleError = 'role must be admin, operator or viewer'
+const passwordError = 'password must be 8-72 bytes'
+function passwordFits(value: string) {
+  const bytes = new TextEncoder().encode(value).length
+  return bytes >= 8 && bytes <= 72
 }
 export function usersSession(mode: string, now: number) {
   let users: User[] = [
     { id: 1, username: 'demo', role: 'admin', enabled: true, created_at: at, updated_at: at },
-    { id: 2, username: 'noc-01', role: 'operator', enabled: true, created_at: at, updated_at: at },
+    { id: 2, username: 'noc-01', role: mode === 'qi-legacy-role' ? 'legacy-x' : 'operator', enabled: true, created_at: at, updated_at: at },
     { id: 3, username: 'audit-ro', role: 'viewer', enabled: true, created_at: at, updated_at: at },
     { id: 4, username: 'ops-2', role: 'admin', enabled: mode !== 'qi-last-admin', created_at: at, updated_at: at },
   ]
@@ -65,7 +67,8 @@ export function usersSession(mode: string, now: number) {
       if (invalid.length) return fail(invalid.map(key =>
         `Key: '${key}' Error:Field validation for '${key}' failed on the 'required' tag`).join('\n'), 400)
       const role = body.role || 'viewer'
-      if (new TextEncoder().encode(body.password).length > 72) return fail('hash failed')
+      if (!passwordFits(body.password)) return fail(passwordError, 400)
+      if (!roles.includes(role)) return fail(roleError, 400)
       const id = ++sequence
       if (users.some(u => u.username === body.username)) return fail('already exists', 409)
       users.push({ id, username: body.username, role, enabled: true,
@@ -76,7 +79,8 @@ export function usersSession(mode: string, now: number) {
       const row = users.find(u => u.id === Number(match[1]))
       if (!row) return fail('user not found', 404)
       const password = trimGoSpace(body.password ?? '')
-      if (password && new TextEncoder().encode(password).length > 72) return fail('hash failed')
+      if (body.role && body.role !== row.role && !roles.includes(body.role)) return fail(roleError, 400)
+      if (password && !passwordFits(password)) return fail(passwordError, 400)
       const next = { role: body.role || row.role, enabled: body.enabled ?? row.enabled }
       if (lastAdmin(row) && !counted(next)) return fail('at least one enabled admin is required', 409)
       const username = body.username || row.username
@@ -102,6 +106,7 @@ export function usersSession(mode: string, now: number) {
       : /^[+-]?\d+$/.test(q.get(key)!) ? Number(q.get(key)) : 0
     const requested = integer('limit', 50), limit = requested <= 0 ? 100 : Math.min(200, requested)
     const offset = Math.max(0, integer('offset', 0))
+    if (offset > 100000) return fail('offset must not exceed 100000', 400)
     const rows = audit.filter(row => (!q.get('entity_type') || row.entity_type === q.get('entity_type'))
       && (!q.get('user_id') || row.user_id === integer('user_id', 0))
       && (!Number.isFinite(from) || Date.parse(row.created_at) >= from)

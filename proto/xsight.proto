@@ -229,11 +229,13 @@ message FlowListenerConfig {
 }
 
 message FlowSourceConfig {
-  string device_ip = 1;                       // exporter IP (matched against UDP src)
+  string device_ip = 1;                       // NetFlow/IPFIX: UDP source; sFlow: agent address in the datagram
   string sample_mode = 2;                     // "auto" | "force" | "none"
   int32  sample_rate = 3;                     // force mode override value
   string name = 4;                            // display name
   bool   enabled = 5;
+  string sender_ip = 6;                       // sFlow only: expected UDP source, empty = device_ip
+  bool   verify_sender = 7;                   // sFlow only: drop datagrams from any other UDP source
 }
 
 message WatchPrefix {

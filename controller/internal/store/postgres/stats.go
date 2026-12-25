@@ -142,6 +142,9 @@ func (r *statsRepo) QueryTimeseries(ctx context.Context, filter store.Timeseries
 		if err == nil {
 			return points, nil
 		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		// Fallback to raw table if cagg doesn't exist or query failed
 		log.Printf("WARNING: cagg query failed, falling back to raw ts_stats: %v", err)
 	}

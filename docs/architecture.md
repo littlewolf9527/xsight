@@ -97,7 +97,7 @@ Every second the node sends a `StatsReport` with per-destination-IP, per-source-
 
 ### Ingestion
 
-The gRPC handler accepts reports only from a node ID that has completed a handshake (see §6). Reports wait in a small per-stream queue; when it is full, the oldest report is dropped. The ring writer stores one data point per second per key; invalid prefixes or addresses are dropped with a rate-limited warning. The database writer flushes `ts_stats` every 5 seconds; flow summaries go to `flow_logs`. A node counts as online while its last report is less than 10 seconds old.
+Each TCP connection must complete a handshake. The gRPC handler checks the node ID in every report against the identity bound to that connection (see §6). Reports wait in a small per-stream queue; when it is full, the oldest report is dropped. The ring writer stores one data point per second per key; invalid prefixes or addresses are dropped with a rate-limited warning. The database writer flushes `ts_stats` every 5 seconds; flow summaries go to `flow_logs`. A node counts as online while its last report is less than 10 seconds old.
 
 ### Static Thresholds
 
@@ -164,7 +164,7 @@ Actions are sorted by `(trigger_phase, priority)` and pass these gates in order.
 
 1. **Enabled and phase.** `on_detected` matches `confirmed`, `type_upgrade` and `updated` events (run mode `once` ignores `updated`); `on_expired` matches `expired` and `evicted`.
 2. **Run mode.** `once` runs once per attack and phase; `retry_until_success` runs again on later events until one attempt has succeeded; both log `already_executed` when skipped. `periodic` also runs on each `updated` event (about every 5 minutes).
-3. **Preconditions.** All must match (`precondition_not_matched`).
+3. **Preconditions.** All must match (`precondition_not_matched`). An empty result uses the legacy JSONB conditions. If the lookup fails, the engine skips the action (`precondition_lookup_failed`). A non-webhook action that would otherwise reach first match still takes its type’s slot. When an attack ends, BGP and xDrop use the legacy conditions on lookup failure so withdrawals and hold times still apply.
 4. **Mode.** With `action_engine.mode: observe` every xDrop action is skipped (`mode_observe`). BGP, webhook and shell are not gated and execute in both modes.
 5. **Execution = manual.** Skipped silently (no log row); there is no trigger for manual actions yet.
 6. **Outbound guard.** For non-ended outbound attacks, xDrop and BGP are skipped (`outbound_block_forbidden`).
@@ -309,7 +309,7 @@ Deleting expired ended attacks also deletes their execution logs and related sta
 - **Login rate limit.** In-memory, per 15-minute window: 5 attempts per username + source address, 20 per source address, at most 10,000 tracked keys; excess requests get 429 with `Retry-After`. The source is the TCP peer address; proxy headers are not trusted, so clients behind one NAT or reverse proxy share a limit.
 - **Audit.** Configuration changes and force-remove/orphan operations write `config_audit_log` on a best-effort basis; publication skips the row if building the watch config or listing nodes fails, and audit-write errors are only logged. Manual attack expiry is not audited. Webhook header values are masked in API output and audit diffs; xDrop keys appear as `***` plus the last four characters (just `***` for keys of at most four characters). Passwords, password hashes and node API keys are not recorded.
 - **`/metrics` is unauthenticated**, like other Prometheus exporters. Restrict the HTTP port at the network level.
-- **gRPC is plaintext.** The node connects without TLS, and the API key is sent in the clear. A handshake checks node ID + key; after that, statistics, sample and event streams are accepted for any message that carries a node ID which has completed a handshake since the controller started, independent of the connection. `ControlStream` identifies the node by the peer address recorded at handshake. Therefore the gRPC port must be reachable only from a trusted network or through a VPN / tunnel.
+- **gRPC is plaintext.** The node connects without TLS and sends its API key in the clear. Restrict the gRPC port to a trusted network or a VPN / tunnel. A successful handshake checks the node ID, key and enabled status and binds the TCP connection to one node. Every statistics, sample and event message must match that identity. `ControlStream` uses the same identity. Disabling or deleting a node revokes and closes all its connections. Each new connection requires a fresh handshake.
 - **Local debug ports.** Controller pprof is always on at `127.0.0.1:6060`; node pprof at `127.0.0.1:6061` only with `pprof: true`.
 
 ---
@@ -319,7 +319,7 @@ Deleting expired ended attacks also deletes their execution logs and related sta
 - **Manual execution never runs.** Actions with Execution = Manual are skipped silently; there is no manual trigger in the UI or API.
 - **Configuration keys are not validated strictly.** Unknown or misspelled YAML keys are ignored without a warning. `log.level`, `action_engine.xdrop_api`, `action_engine.xdrop_api_key` and `bpf.path` are read but have no effect.
 - **`CriticalEventStream` is not implemented** on the node. Per-IP hard thresholds sent to nodes are stored but not used there; all detection happens in the controller.
-- **gRPC has no TLS** and the report streams trust the node ID in each message (see §6).
+- **gRPC has no TLS** and requires a trusted network (see §6). The handshake and streams must share one TCP connection. Layer 7 proxies that split a node’s RPCs across backend connections are unsupported. TCP forwarding and tunnels that preserve the connection work as before.
 - **SQLite is not implemented**, even though `database.driver: sqlite` passes validation.
 - **XDP mode is x86_64 only** and needs Linux 5.18 or later.
 - **xDrop expiry.** xSight never sets an expiry on xDrop rules. Until xDrop provides per-holder expiry, sharing a rule with another system can invalidate the expiry that system set.

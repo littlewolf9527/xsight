@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"encoding/binary"
 	"fmt"
 	"log"
 	"net"
@@ -18,15 +19,22 @@ import (
 
 // Source represents a registered exporter device on a listener.
 type Source struct {
-	Name       string
-	DeviceIP   netip.Addr
-	SampleMode string // "auto" | "force" | "none"
-	SampleRate int
-	Enabled    bool
+	Name         string
+	DeviceIP     netip.Addr
+	SenderIP     netip.Addr
+	VerifySender bool
+	SampleMode   string // "auto" | "force" | "none"
+	SampleRate   int
+	Enabled      bool
 
 	// Runtime metrics
 	RecordsReceived atomic.Int64
 	LastSeenAt      atomic.Int64 // unix timestamp
+
+	// Readers of the source table can update and report this pair concurrently.
+	mismatchMu     sync.Mutex
+	SenderMismatch int64
+	LastMismatchIP netip.Addr
 }
 
 // ResolveSampleRate returns the effective sample rate for a flow record.
@@ -50,12 +58,14 @@ type Listener struct {
 	ListenAddr   string
 	ProtocolMode string // "auto" | "sflow" | "netflow" | "ipfix"
 
-	mu      sync.RWMutex
-	sources map[string]*Source // device IP string → Source
+	mu           sync.RWMutex
+	sources      map[string]*Source // device IP string → Source
+	netFlowPipes map[netip.Addr]*utils.AutoFlowPipe
 
-	aggregator *FlowAggregator
-	receiver   *utils.UDPReceiver
-	pipe       *utils.AutoFlowPipe
+	aggregator     *FlowAggregator
+	receiver       *utils.UDPReceiver
+	producerConfig producerpb.ProtoProducerConfig
+	pipe           *utils.AutoFlowPipe
 
 	// Metrics
 	UnknownExporter atomic.Int64
@@ -76,11 +86,42 @@ type ListenerConfig struct {
 
 // SourceConfig is the config for a single exporter device.
 type SourceConfig struct {
-	Name       string
-	DeviceIP   string
-	SampleMode string
-	SampleRate int
-	Enabled    bool
+	Name         string
+	DeviceIP     string
+	SenderIP     string
+	VerifySender bool
+	SampleMode   string
+	SampleRate   int
+	Enabled      bool
+}
+
+func normalizeAddr(addr netip.Addr) netip.Addr {
+	return addr.Unmap().WithZone("")
+}
+
+func parseSource(sc SourceConfig) (*Source, error) {
+	// Older configurations can include an INET host prefix.
+	ip, _, _ := strings.Cut(sc.DeviceIP, "/")
+	device, err := netip.ParseAddr(ip)
+	if err != nil {
+		return nil, fmt.Errorf("invalid device_ip")
+	}
+	var sender netip.Addr
+	if sc.SenderIP != "" {
+		sender, err = netip.ParseAddr(sc.SenderIP)
+		if err != nil {
+			return nil, fmt.Errorf("invalid sender_ip")
+		}
+	}
+	return &Source{
+		Name:         sc.Name,
+		DeviceIP:     normalizeAddr(device),
+		SenderIP:     normalizeAddr(sender),
+		VerifySender: sc.VerifySender,
+		SampleMode:   sc.SampleMode,
+		SampleRate:   sc.SampleRate,
+		Enabled:      sc.Enabled,
+	}, nil
 }
 
 // NewListener creates a flow listener (does not start it).
@@ -94,19 +135,11 @@ func NewListener(cfg ListenerConfig) (*Listener, error) {
 	}
 
 	for _, sc := range cfg.Sources {
-		// Strip /32 or /128 suffix if present (PostgreSQL INET stores "10.0.0.1/32")
-		ipStr, _, _ := strings.Cut(sc.DeviceIP, "/")
-		addr, err := netip.ParseAddr(ipStr)
+		source, err := parseSource(sc)
 		if err != nil {
-			return nil, fmt.Errorf("invalid device_ip %q: %w", sc.DeviceIP, err)
+			return nil, err
 		}
-		l.sources[addr.Unmap().String()] = &Source{
-			Name:       sc.Name,
-			DeviceIP:   addr.Unmap(),
-			SampleMode: sc.SampleMode,
-			SampleRate: sc.SampleRate,
-			Enabled:    sc.Enabled,
-		}
+		l.sources[source.DeviceIP.String()] = source
 	}
 
 	return l, nil
@@ -114,11 +147,20 @@ func NewListener(cfg ListenerConfig) (*Listener, error) {
 
 // xsightTransport implements goflow2 transport.TransportInterface.
 // It receives formatted FlowMessages and feeds them to our aggregator.
-// Source IP filtering is done here using SamplerAddress from the FlowMessage
-// (which goflow2 sets from the UDP source address for sFlow, and from the
-// packet header for NetFlow/IPFIX).
+// SamplerAddress is the UDP source IP for NetFlow/IPFIX and the agent IP
+// from the datagram for sFlow.
 type xsightTransport struct {
 	listener *Listener
+}
+
+func (l *Listener) enabledSourceLocked(addr netip.Addr) *Source {
+	// Keep the lookup key on the stack, even for a full IPv6 address.
+	var key [39]byte
+	source := l.sources[string(normalizeAddr(addr).AppendTo(key[:0]))]
+	if source == nil || !source.Enabled {
+		return nil
+	}
+	return source
 }
 
 func (t *xsightTransport) Send(key, data []byte) error {
@@ -136,19 +178,17 @@ func (t *xsightTransport) Send(key, data []byte) error {
 		t.listener.TemplateMisses.Store(0)
 	}
 
-	// Source filtering by SamplerAddress (set by goflow2 from UDP source addr)
+	// The exporter may have been disabled during decoding.
 	srcAddr, ok := netip.AddrFromSlice(fm.SamplerAddress)
 	if !ok {
 		t.listener.UnknownExporter.Add(1)
 		return nil
 	}
-	srcKey := srcAddr.Unmap().String()
-
 	t.listener.mu.RLock()
-	source, registered := t.listener.sources[srcKey]
+	source := t.listener.enabledSourceLocked(srcAddr)
 	t.listener.mu.RUnlock()
 
-	if !registered || !source.Enabled {
+	if source == nil {
 		t.listener.UnknownExporter.Add(1)
 		return nil
 	}
@@ -204,19 +244,92 @@ func (f *protoFormat) Format(data interface{}) ([]byte, []byte, error) {
 	return nil, nil, fmt.Errorf("unexpected message type: %T", data)
 }
 
-// decodeFlowFiltered wraps the pipe's DecodeFlow with protocol_mode enforcement
-// and template miss detection.
+func (l *Listener) netFlowPipe(addr netip.Addr) (*utils.AutoFlowPipe, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	source := l.enabledSourceLocked(addr)
+	if source == nil {
+		return nil, nil
+	}
+	if pipe := l.netFlowPipes[source.DeviceIP]; pipe != nil {
+		return pipe, nil
+	}
+	pipe, err := l.newPipe()
+	if err != nil {
+		return nil, err
+	}
+	l.netFlowPipes[source.DeviceIP] = pipe
+	return pipe, nil
+}
+
+func (l *Listener) allowSFlow(payload []byte, sender netip.Addr) bool {
+	// Leave malformed headers to the decoder, including short headers after the agent IP.
+	if len(payload) < 28 {
+		return true
+	}
+	var agent netip.Addr
+	switch binary.BigEndian.Uint32(payload[4:8]) {
+	case 1:
+		agent = netip.AddrFrom4([4]byte(payload[8:12]))
+	case 2:
+		if len(payload) < 40 {
+			return true
+		}
+		agent = netip.AddrFrom16([16]byte(payload[8:24]))
+	default:
+		return true
+	}
+
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	source := l.enabledSourceLocked(agent)
+	if source == nil {
+		l.UnknownExporter.Add(1)
+		return false
+	}
+	if !source.VerifySender {
+		return true
+	}
+	expected := source.SenderIP
+	if !expected.IsValid() {
+		expected = source.DeviceIP
+	}
+	sender = normalizeAddr(sender)
+	if sender == expected {
+		return true
+	}
+	source.mismatchMu.Lock()
+	source.SenderMismatch++
+	source.LastMismatchIP = sender
+	source.mismatchMu.Unlock()
+	return false
+}
+
 func (l *Listener) decodeFlowFiltered(msg interface{}) error {
-	if l.ProtocolMode != "auto" {
-		// In explicit mode, check protocol before decoding
-		pkt, ok := msg.(*utils.Message)
-		if ok && len(pkt.Payload) >= 4 {
-			if !l.matchesProtocolMode(pkt.Payload) {
-				return nil // silently drop mismatched protocol
+	pipe := l.pipe
+	if pkt, ok := msg.(*utils.Message); ok && len(pkt.Payload) >= 4 {
+		if l.ProtocolMode != "auto" && !l.matchesProtocolMode(pkt.Payload) {
+			return nil
+		}
+		if binary.BigEndian.Uint32(pkt.Payload) == 5 && !l.allowSFlow(pkt.Payload, pkt.Src.Addr()) {
+			return nil
+		}
+		switch binary.BigEndian.Uint16(pkt.Payload) {
+		case 5, 9, 10:
+			var err error
+			pipe, err = l.netFlowPipe(pkt.Src.Addr())
+			if err != nil {
+				return err
+			}
+			if pipe == nil {
+				l.UnknownExporter.Add(1)
+				return nil
 			}
 		}
 	}
-	err := l.pipe.DecodeFlow(msg)
+	// Send takes a read lock, so decoding must run outside l.mu.
+	err := pipe.DecodeFlow(msg)
 	if err != nil && strings.Contains(err.Error(), "template not found") {
 		l.TemplateMisses.Add(1)
 		return nil // template miss is expected during warm-up, don't propagate
@@ -242,35 +355,42 @@ func (l *Listener) matchesProtocolMode(payload []byte) bool {
 	return true // auto
 }
 
-// Start begins receiving UDP packets and decoding flow data.
-func (l *Listener) Start() error {
-	// Create goflow2 pipeline: producer → protobufFormat → transport(our callback)
-	samplingFactory := func() producerpb.SamplingRateSystem {
-		return producerpb.CreateSamplingSystem()
+func (l *Listener) newPipe() (*utils.AutoFlowPipe, error) {
+	// The producer owns the sampling cache, so only its configuration is shared.
+	prod, err := producerpb.CreateProtoProducer(l.producerConfig, producerpb.CreateSamplingSystem)
+	if err != nil {
+		return nil, fmt.Errorf("create proto producer: %w", err)
 	}
-	prodCfg, err := (&producerpb.ProducerConfig{}).Compile()
+	return utils.NewFlowPipe(&utils.PipeConfig{
+		Producer:  prod,
+		Format:    &protoFormat{},
+		Transport: &xsightTransport{listener: l},
+	}), nil
+}
+
+func (l *Listener) initPipes() error {
+	cfg, err := (&producerpb.ProducerConfig{}).Compile()
 	if err != nil {
 		return fmt.Errorf("compile producer config: %w", err)
 	}
-	prod, err := producerpb.CreateProtoProducer(prodCfg, samplingFactory)
-	if err != nil {
-		return fmt.Errorf("create proto producer: %w", err)
+	l.producerConfig = cfg
+	l.netFlowPipes = make(map[netip.Addr]*utils.AutoFlowPipe)
+	l.pipe, err = l.newPipe()
+	return err
+}
+
+// Start begins receiving UDP packets and decoding flow data.
+func (l *Listener) Start() error {
+	if err := l.initPipes(); err != nil {
+		return err
 	}
-
-	tr := &xsightTransport{listener: l}
-	fmtr := &protoFormat{} // marshal via proto.Marshal (not goflow2's binary format)
-
-	l.pipe = utils.NewFlowPipe(&utils.PipeConfig{
-		Producer:  prod,
-		Format:    fmtr,
-		Transport: tr,
-	})
 
 	rcvCfg := &utils.UDPReceiverConfig{
 		Workers:   1,
 		Sockets:   1,
 		QueueSize: 100000,
 	}
+	var err error
 	l.receiver, err = utils.NewUDPReceiver(rcvCfg)
 	if err != nil {
 		return fmt.Errorf("create UDP receiver: %w", err)
@@ -290,10 +410,19 @@ func (l *Listener) Start() error {
 		return fmt.Errorf("start UDP receiver on %s: %w", l.ListenAddr, err)
 	}
 
-	// Log receiver errors in background
+	// The receiver keeps its error channel open after Stop.
+	errs := l.receiver.Errors()
 	go func() {
-		for err := range l.receiver.Errors() {
-			log.Printf("flow-receiver: %v", err)
+		for {
+			select {
+			case <-l.stopCh:
+				return
+			case err, ok := <-errs:
+				if !ok {
+					return
+				}
+				log.Printf("flow-receiver: %v", err)
+			}
 		}
 	}()
 
@@ -308,6 +437,12 @@ func (l *Listener) Stop() {
 	if l.pipe != nil {
 		l.pipe.Close()
 	}
+	l.mu.Lock()
+	for _, pipe := range l.netFlowPipes {
+		pipe.Close()
+	}
+	clear(l.netFlowPipes)
+	l.mu.Unlock()
 	close(l.stopCh)
 	log.Printf("flow-listener: stopped %s", l.ListenAddr)
 }
@@ -316,22 +451,27 @@ func (l *Listener) Stop() {
 func (l *Listener) UpdateSources(sources []SourceConfig) {
 	newMap := make(map[string]*Source, len(sources))
 	for _, sc := range sources {
-		// Strip /32 or /128 suffix if present (PostgreSQL INET stores "10.0.0.1/32")
-		ipStr, _, _ := strings.Cut(sc.DeviceIP, "/")
-		addr, err := netip.ParseAddr(ipStr)
+		source, err := parseSource(sc)
 		if err != nil {
 			continue
 		}
-		newMap[addr.Unmap().String()] = &Source{
-			Name:       sc.Name,
-			DeviceIP:   addr.Unmap(),
-			SampleMode: sc.SampleMode,
-			SampleRate: sc.SampleRate,
-			Enabled:    sc.Enabled,
-		}
+		newMap[source.DeviceIP.String()] = source
 	}
 
 	l.mu.Lock()
+	for ip, source := range newMap {
+		old := l.sources[ip]
+		if old != nil && old.VerifySender == source.VerifySender && old.SenderIP == source.SenderIP {
+			source.SenderMismatch = old.SenderMismatch
+			source.LastMismatchIP = old.LastMismatchIP
+		}
+	}
 	l.sources = newMap
+	for addr := range l.netFlowPipes {
+		if l.enabledSourceLocked(addr) == nil {
+			// An in-flight decode may still hold the old pipe.
+			delete(l.netFlowPipes, addr)
+		}
+	}
 	l.mu.Unlock()
 }

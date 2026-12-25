@@ -3,6 +3,7 @@ import { flushPromises } from '@vue/test-utils'
 import { mountQE, calls } from './qe-harness'
 import { response } from './helpers'
 import { i18n } from '../src/i18n'
+import XPager from '../src/components/XPager.vue'
 import { actions, entityTypes, entityLabel, actionLabel } from '../src/views/audit/data'
 const query = () => new URL(String(calls('/api/audit-log').at(-1)![0]), 'http://localhost').searchParams
 it.each(['zh', 'en'] as const)('K4 complete entity and action labels in %s with unknown fallback', locale => {
@@ -59,4 +60,8 @@ it('K4 raw titles, raw action tones and unknown row text', async () => {
   })
   expect(rows[7]!.findAll('td')[2]!.text()).toBe('webhook')
   expect(rows[7]!.get('.pill').text()).toBe('future_op')
+})
+it('K4 paging stops at the last offset the API accepts', async () => {
+  const { w } = await mountQE('/audit', undefined, true, 'qi')
+  expect(w.findComponent(XPager).props('maxPage')).toBe(2001)
 })

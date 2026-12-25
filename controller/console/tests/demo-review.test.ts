@@ -73,9 +73,11 @@ it('F04 attack filter ID sets and pagination follow Go handler and store semanti
   }
   expect(many('/api/attacks?offset=-1')).toEqual({ status: 400, body: { error: 'invalid input' } })
   // Go int64 parsing beyond Number.MAX_SAFE_INTEGER, saturated on overflow.
-  for (const [query, count] of [['offset=9007199254740992', 0], ['offset=9223372036854775807', 0],
-    ['offset=99999999999999999999', 0], ['limit=9007199254740992', 200]] as const) {
-    expect(many('/api/attacks?' + query).body.attacks, query).toHaveLength(count)
+  expect(many('/api/attacks?limit=9007199254740992').body.attacks).toHaveLength(200)
+  expect(many('/api/attacks?offset=100000').body.attacks).toHaveLength(0)
+  for (const query of ['offset=100001', 'offset=9223372036854775807', 'offset=99999999999999999999']) {
+    expect(many('/api/attacks?' + query), query)
+      .toEqual({ status: 400, body: { error: 'offset must not exceed 100000' } })
   }
   for (const query of ['offset=-9007199254740992', 'offset=-99999999999999999999']) {
     expect(many('/api/attacks?' + query).status, query).toBe(400)
@@ -83,12 +85,15 @@ it('F04 attack filter ID sets and pagination follow Go handler and store semanti
 })
 it('F07 malformed paths and huge windows always return bounded replies, earliest buckets first', () => {
   expect(server('/api/nodes/%')).toEqual({ status: 404, body: { error: 'not found' } })
-  for (const [resolution, count, step] of [['5s', 7200, 5000], ['5min', 2000, 300000],
-    ['1h', 1000, 3600000]] as const) {
-    const reply = series('from=0001-01-01T00:00:00Z&to=9999-01-01T00:00:00Z&resolution=' + resolution)
+  for (const [resolution, to, over, count, step] of [
+    ['5s', '2026-01-02T00:00:00Z', '2026-01-02T00:00:01Z', 7200, 5000],
+    ['5min', '2026-02-01T00:00:00Z', '2026-02-01T00:00:01Z', 2000, 300000],
+    ['1h', '2027-02-05T00:00:00Z', '2027-02-05T00:00:01Z', 1000, 3600000]] as const) {
+    expect(series(`from=2026-01-01T00:00:00Z&to=${over}&resolution=${resolution}`).status).toBe(400)
+    const reply = series(`from=2026-01-01T00:00:00Z&to=${to}&resolution=${resolution}`)
     console.log('F07', resolution, reply.status, reply.body.length)
     expect(reply.status).toBe(200); expect(reply.body).toHaveLength(count)
-    expect(reply.body[0].time).toBe('0001-01-01T00:00:00.000Z')
+    expect(reply.body[0].time).toBe('2026-01-01T00:00:00.000Z')
     expect(Date.parse(reply.body.at(-1).time) - Date.parse(reply.body[0].time)).toBe((count - 1) * step)
   }
   for (const raw of [null, {}, Symbol('bad'), 'http://[', '/api/nodes/%E0%A4']) {

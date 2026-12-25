@@ -24039,7 +24039,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           }
         ]
       }
@@ -24059,7 +24061,9 @@
         "listener_id": 2,
         "name": "Parity IPv4",
         "sample_mode": "auto",
-        "sample_rate": 1000
+        "sample_rate": 1000,
+        "sender_ip": "",
+        "verify_sender": true
       }
     }
   },
@@ -24143,7 +24147,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -24154,7 +24160,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           }
         ]
       }
@@ -24174,7 +24182,9 @@
         "listener_id": 2,
         "name": "Parity IPv4",
         "sample_mode": "auto",
-        "sample_rate": 1000
+        "sample_rate": 1000,
+        "sender_ip": "",
+        "verify_sender": true
       }
     }
   },
@@ -24258,7 +24268,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -24269,7 +24281,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           }
         ]
       }
@@ -24289,7 +24303,9 @@
         "listener_id": 2,
         "name": "Parity IPv4",
         "sample_mode": "auto",
-        "sample_rate": 1000
+        "sample_rate": 1000,
+        "sender_ip": "",
+        "verify_sender": true
       }
     }
   },
@@ -24373,7 +24389,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -24384,7 +24402,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           }
         ]
       }
@@ -24404,7 +24424,9 @@
         "listener_id": 2,
         "name": "Parity IPv4",
         "sample_mode": "auto",
-        "sample_rate": 1000
+        "sample_rate": 1000,
+        "sender_ip": "",
+        "verify_sender": true
       }
     }
   },
@@ -24488,7 +24510,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -24499,7 +24523,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           }
         ]
       }
@@ -24519,7 +24545,130 @@
         "listener_id": 2,
         "name": "Parity IPv4",
         "sample_mode": "auto",
-        "sample_rate": 1000
+        "sample_rate": 1000,
+        "sender_ip": "",
+        "verify_sender": true
+      }
+    }
+  },
+  {
+    "id": "qh-source-mapped-alias",
+    "path": "/api/flow-sources",
+    "result": {
+      "status": 400,
+      "body": {
+        "error": "device_ip already exists on this listener"
+      }
+    }
+  },
+  {
+    "id": "qh-source-mapped-alias",
+    "path": "/api/flow-listeners?node_id=flow-b",
+    "result": {
+      "status": 200,
+      "body": [
+        {
+          "created_at": "\u003cts\u003e",
+          "description": "Flow input",
+          "enabled": true,
+          "id": 1,
+          "listen_address": "0.0.0.0:6343",
+          "node_id": "flow-b",
+          "protocol_mode": "sflow"
+        },
+        {
+          "created_at": "\u003cts\u003e",
+          "description": " edited ",
+          "enabled": false,
+          "id": 2,
+          "listen_address": ":16344",
+          "node_id": "flow-b",
+          "protocol_mode": "ipfix"
+        },
+        {
+          "created_at": "\u003cts\u003e",
+          "description": "Parity listener",
+          "enabled": true,
+          "id": 4,
+          "listen_address": "0.0.0.0:16343",
+          "node_id": "flow-b",
+          "protocol_mode": "sflow"
+        },
+        {
+          "created_at": "\u003cts\u003e",
+          "description": "Parity listener",
+          "enabled": true,
+          "id": 5,
+          "listen_address": ":+80",
+          "node_id": "flow-b",
+          "protocol_mode": "sflow"
+        }
+      ]
+    }
+  },
+  {
+    "id": "qh-source-mapped-alias",
+    "path": "/api/flow-listeners/2",
+    "result": {
+      "status": 200,
+      "body": {
+        "listener": {
+          "created_at": "\u003cts\u003e",
+          "description": " edited ",
+          "enabled": false,
+          "id": 2,
+          "listen_address": ":16344",
+          "node_id": "flow-b",
+          "protocol_mode": "ipfix"
+        },
+        "sources": [
+          {
+            "created_at": "\u003cts\u003e",
+            "description": " source ",
+            "device_ip": "192.0.2.1/32",
+            "enabled": true,
+            "id": 3,
+            "listener_id": 2,
+            "name": "Parity IPv4",
+            "sample_mode": "auto",
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
+          },
+          {
+            "created_at": "\u003cts\u003e",
+            "description": " source ",
+            "device_ip": "2001:db8::1/128",
+            "enabled": true,
+            "id": 4,
+            "listener_id": 2,
+            "name": "Parity IPv4",
+            "sample_mode": "auto",
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "qh-source-mapped-alias",
+    "path": "/api/flow-sources/3",
+    "result": {
+      "status": 200,
+      "body": {
+        "created_at": "\u003cts\u003e",
+        "description": " source ",
+        "device_ip": "192.0.2.1/32",
+        "enabled": true,
+        "id": 3,
+        "listener_id": 2,
+        "name": "Parity IPv4",
+        "sample_mode": "auto",
+        "sample_rate": 1000,
+        "sender_ip": "",
+        "verify_sender": true
       }
     }
   },
@@ -24603,7 +24752,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -24614,7 +24765,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -24625,7 +24778,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           }
         ]
       }
@@ -24645,7 +24800,9 @@
         "listener_id": 2,
         "name": "Parity IPv4",
         "sample_mode": "auto",
-        "sample_rate": 1000
+        "sample_rate": 1000,
+        "sender_ip": "",
+        "verify_sender": true
       }
     }
   },
@@ -24729,7 +24886,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -24740,7 +24899,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -24751,7 +24912,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -24762,7 +24925,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "force",
-            "sample_rate": 2000
+            "sample_rate": 2000,
+            "sender_ip": "",
+            "verify_sender": true
           }
         ]
       }
@@ -24782,7 +24947,9 @@
         "listener_id": 2,
         "name": "Parity IPv4",
         "sample_mode": "force",
-        "sample_rate": 2000
+        "sample_rate": 2000,
+        "sender_ip": "",
+        "verify_sender": true
       }
     }
   },
@@ -24866,7 +25033,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -24877,7 +25046,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -24888,7 +25059,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -24899,7 +25072,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "force",
-            "sample_rate": 2000
+            "sample_rate": 2000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -24910,7 +25085,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "none",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           }
         ]
       }
@@ -24930,7 +25107,9 @@
         "listener_id": 2,
         "name": "Parity IPv4",
         "sample_mode": "none",
-        "sample_rate": 1000
+        "sample_rate": 1000,
+        "sender_ip": "",
+        "verify_sender": true
       }
     }
   },
@@ -25014,7 +25193,9 @@
             "listener_id": 2,
             "name": "Renamed",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -25025,7 +25206,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -25036,7 +25219,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -25047,7 +25232,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "force",
-            "sample_rate": 2000
+            "sample_rate": 2000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -25058,7 +25245,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "none",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           }
         ]
       }
@@ -25078,7 +25267,9 @@
         "listener_id": 2,
         "name": "Renamed",
         "sample_mode": "auto",
-        "sample_rate": 1000
+        "sample_rate": 1000,
+        "sender_ip": "",
+        "verify_sender": true
       }
     }
   },
@@ -25162,7 +25353,9 @@
             "listener_id": 2,
             "name": "Renamed",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -25173,7 +25366,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -25184,7 +25379,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -25195,7 +25392,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "force",
-            "sample_rate": 2000
+            "sample_rate": 2000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -25206,7 +25405,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "none",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           }
         ]
       }
@@ -25226,7 +25427,9 @@
         "listener_id": 2,
         "name": "Parity IPv4",
         "sample_mode": "auto",
-        "sample_rate": 1000
+        "sample_rate": 1000,
+        "sender_ip": "",
+        "verify_sender": true
       }
     }
   },
@@ -25310,7 +25513,9 @@
             "listener_id": 1,
             "name": "Router IPv4",
             "sample_mode": "force",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": false
           },
           {
             "created_at": "\u003cts\u003e",
@@ -25321,7 +25526,9 @@
             "listener_id": 1,
             "name": "Router IPv6",
             "sample_mode": "auto",
-            "sample_rate": 0
+            "sample_rate": 0,
+            "sender_ip": "2001:db8::20",
+            "verify_sender": true
           }
         ]
       }
@@ -25341,7 +25548,9 @@
         "listener_id": 1,
         "name": "Router IPv6",
         "sample_mode": "auto",
-        "sample_rate": 0
+        "sample_rate": 0,
+        "sender_ip": "2001:db8::20",
+        "verify_sender": true
       }
     }
   },
@@ -25425,7 +25634,9 @@
             "listener_id": 1,
             "name": "Router IPv4",
             "sample_mode": "force",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": false
           },
           {
             "created_at": "\u003cts\u003e",
@@ -25436,7 +25647,9 @@
             "listener_id": 1,
             "name": "Router IPv6 renamed",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "2001:db8::20",
+            "verify_sender": true
           }
         ]
       }
@@ -25456,7 +25669,251 @@
         "listener_id": 1,
         "name": "Router IPv6 renamed",
         "sample_mode": "auto",
-        "sample_rate": 1000
+        "sample_rate": 1000,
+        "sender_ip": "2001:db8::20",
+        "verify_sender": true
+      }
+    }
+  },
+  {
+    "id": "qh-source-sender-off",
+    "path": "/api/flow-sources/2",
+    "result": {
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    }
+  },
+  {
+    "id": "qh-source-sender-off",
+    "path": "/api/flow-listeners?node_id=flow-b",
+    "result": {
+      "status": 200,
+      "body": [
+        {
+          "created_at": "\u003cts\u003e",
+          "description": "Flow input",
+          "enabled": true,
+          "id": 1,
+          "listen_address": "0.0.0.0:6343",
+          "node_id": "flow-b",
+          "protocol_mode": "sflow"
+        },
+        {
+          "created_at": "\u003cts\u003e",
+          "description": " edited ",
+          "enabled": false,
+          "id": 2,
+          "listen_address": ":16344",
+          "node_id": "flow-b",
+          "protocol_mode": "ipfix"
+        },
+        {
+          "created_at": "\u003cts\u003e",
+          "description": "Parity listener",
+          "enabled": true,
+          "id": 4,
+          "listen_address": "0.0.0.0:16343",
+          "node_id": "flow-b",
+          "protocol_mode": "sflow"
+        },
+        {
+          "created_at": "\u003cts\u003e",
+          "description": "Parity listener",
+          "enabled": true,
+          "id": 5,
+          "listen_address": ":+80",
+          "node_id": "flow-b",
+          "protocol_mode": "sflow"
+        }
+      ]
+    }
+  },
+  {
+    "id": "qh-source-sender-off",
+    "path": "/api/flow-listeners/1",
+    "result": {
+      "status": 200,
+      "body": {
+        "listener": {
+          "created_at": "\u003cts\u003e",
+          "description": "Flow input",
+          "enabled": true,
+          "id": 1,
+          "listen_address": "0.0.0.0:6343",
+          "node_id": "flow-b",
+          "protocol_mode": "sflow"
+        },
+        "sources": [
+          {
+            "created_at": "\u003cts\u003e",
+            "description": "Core exporter",
+            "device_ip": "192.0.2.1/32",
+            "enabled": true,
+            "id": 1,
+            "listener_id": 1,
+            "name": "Router IPv4",
+            "sample_mode": "force",
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": false
+          },
+          {
+            "created_at": "\u003cts\u003e",
+            "description": "IPv6 exporter",
+            "device_ip": "2001:db8::1/128",
+            "enabled": true,
+            "id": 2,
+            "listener_id": 1,
+            "name": "Router IPv6 renamed",
+            "sample_mode": "auto",
+            "sample_rate": 1000,
+            "sender_ip": "2001:db8::20",
+            "verify_sender": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "qh-source-sender-off",
+    "path": "/api/flow-sources/2",
+    "result": {
+      "status": 200,
+      "body": {
+        "created_at": "\u003cts\u003e",
+        "description": "IPv6 exporter",
+        "device_ip": "2001:db8::1/128",
+        "enabled": true,
+        "id": 2,
+        "listener_id": 1,
+        "name": "Router IPv6 renamed",
+        "sample_mode": "auto",
+        "sample_rate": 1000,
+        "sender_ip": "2001:db8::20",
+        "verify_sender": false
+      }
+    }
+  },
+  {
+    "id": "qh-source-sender-omitted",
+    "path": "/api/flow-sources/2",
+    "result": {
+      "status": 200,
+      "body": {
+        "ok": true
+      }
+    }
+  },
+  {
+    "id": "qh-source-sender-omitted",
+    "path": "/api/flow-listeners?node_id=flow-b",
+    "result": {
+      "status": 200,
+      "body": [
+        {
+          "created_at": "\u003cts\u003e",
+          "description": "Flow input",
+          "enabled": true,
+          "id": 1,
+          "listen_address": "0.0.0.0:6343",
+          "node_id": "flow-b",
+          "protocol_mode": "sflow"
+        },
+        {
+          "created_at": "\u003cts\u003e",
+          "description": " edited ",
+          "enabled": false,
+          "id": 2,
+          "listen_address": ":16344",
+          "node_id": "flow-b",
+          "protocol_mode": "ipfix"
+        },
+        {
+          "created_at": "\u003cts\u003e",
+          "description": "Parity listener",
+          "enabled": true,
+          "id": 4,
+          "listen_address": "0.0.0.0:16343",
+          "node_id": "flow-b",
+          "protocol_mode": "sflow"
+        },
+        {
+          "created_at": "\u003cts\u003e",
+          "description": "Parity listener",
+          "enabled": true,
+          "id": 5,
+          "listen_address": ":+80",
+          "node_id": "flow-b",
+          "protocol_mode": "sflow"
+        }
+      ]
+    }
+  },
+  {
+    "id": "qh-source-sender-omitted",
+    "path": "/api/flow-listeners/1",
+    "result": {
+      "status": 200,
+      "body": {
+        "listener": {
+          "created_at": "\u003cts\u003e",
+          "description": "Flow input",
+          "enabled": true,
+          "id": 1,
+          "listen_address": "0.0.0.0:6343",
+          "node_id": "flow-b",
+          "protocol_mode": "sflow"
+        },
+        "sources": [
+          {
+            "created_at": "\u003cts\u003e",
+            "description": "Core exporter",
+            "device_ip": "192.0.2.1/32",
+            "enabled": true,
+            "id": 1,
+            "listener_id": 1,
+            "name": "Router IPv4",
+            "sample_mode": "force",
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": false
+          },
+          {
+            "created_at": "\u003cts\u003e",
+            "description": "IPv6 exporter",
+            "device_ip": "2001:db8::1/128",
+            "enabled": false,
+            "id": 2,
+            "listener_id": 1,
+            "name": "Router IPv6 renamed",
+            "sample_mode": "auto",
+            "sample_rate": 1000,
+            "sender_ip": "2001:db8::20",
+            "verify_sender": false
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "qh-source-sender-omitted",
+    "path": "/api/flow-sources/2",
+    "result": {
+      "status": 200,
+      "body": {
+        "created_at": "\u003cts\u003e",
+        "description": "IPv6 exporter",
+        "device_ip": "2001:db8::1/128",
+        "enabled": false,
+        "id": 2,
+        "listener_id": 1,
+        "name": "Router IPv6 renamed",
+        "sample_mode": "auto",
+        "sample_rate": 1000,
+        "sender_ip": "2001:db8::20",
+        "verify_sender": false
       }
     }
   },
@@ -25540,7 +25997,9 @@
             "listener_id": 2,
             "name": "Renamed",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -25551,7 +26010,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -25562,7 +26023,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "force",
-            "sample_rate": 2000
+            "sample_rate": 2000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -25573,7 +26036,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "none",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           }
         ]
       }
@@ -25669,7 +26134,9 @@
             "listener_id": 2,
             "name": "Renamed",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -25680,7 +26147,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -25691,7 +26160,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "force",
-            "sample_rate": 2000
+            "sample_rate": 2000,
+            "sender_ip": "",
+            "verify_sender": true
           },
           {
             "created_at": "\u003cts\u003e",
@@ -25702,7 +26173,9 @@
             "listener_id": 2,
             "name": "Parity IPv4",
             "sample_mode": "none",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           }
         ]
       }
@@ -25919,7 +26392,9 @@
             "listener_id": 4,
             "name": "Int32 max",
             "sample_mode": "force",
-            "sample_rate": 2147483647
+            "sample_rate": 2147483647,
+            "sender_ip": "",
+            "verify_sender": true
           }
         ]
       }
@@ -25939,7 +26414,9 @@
         "listener_id": 4,
         "name": "Int32 max",
         "sample_mode": "force",
-        "sample_rate": 2147483647
+        "sample_rate": 2147483647,
+        "sender_ip": "",
+        "verify_sender": true
       }
     }
   },
@@ -26014,7 +26491,9 @@
             "listener_id": 4,
             "name": "Int32 max",
             "sample_mode": "force",
-            "sample_rate": 2147483647
+            "sample_rate": 2147483647,
+            "sender_ip": "",
+            "verify_sender": true
           }
         ]
       }
@@ -26044,7 +26523,9 @@
         "listener_id": 4,
         "name": "Int32 max",
         "sample_mode": "force",
-        "sample_rate": 2147483647
+        "sample_rate": 2147483647,
+        "sender_ip": "",
+        "verify_sender": true
       }
     }
   },
@@ -26119,7 +26600,9 @@
             "listener_id": 4,
             "name": "Int32 max",
             "sample_mode": "force",
-            "sample_rate": 2147483647
+            "sample_rate": 2147483647,
+            "sender_ip": "",
+            "verify_sender": true
           }
         ]
       }
@@ -26139,7 +26622,9 @@
         "listener_id": 4,
         "name": "Int32 max",
         "sample_mode": "force",
-        "sample_rate": 2147483647
+        "sample_rate": 2147483647,
+        "sender_ip": "",
+        "verify_sender": true
       }
     }
   },
@@ -26279,7 +26764,9 @@
             "listener_id": 6,
             "name": "Parity IPv4",
             "sample_mode": "auto",
-            "sample_rate": 1000
+            "sample_rate": 1000,
+            "sender_ip": "",
+            "verify_sender": true
           }
         ]
       }
@@ -26299,7 +26786,9 @@
         "listener_id": 6,
         "name": "Parity IPv4",
         "sample_mode": "auto",
-        "sample_rate": 1000
+        "sample_rate": 1000,
+        "sender_ip": "",
+        "verify_sender": true
       }
     }
   },
@@ -29854,9 +30343,9 @@
     "id": "qi-user-pw-73",
     "path": "/api/users",
     "result": {
-      "status": 500,
+      "status": 400,
       "body": {
-        "error": "hash failed"
+        "error": "password must be 8-72 bytes"
       }
     }
   },
@@ -29929,9 +30418,9 @@
     "id": "qi-user-pw-multibyte",
     "path": "/api/users",
     "result": {
-      "status": 500,
+      "status": 400,
       "body": {
-        "error": "hash failed"
+        "error": "password must be 8-72 bytes"
       }
     }
   },
@@ -30087,9 +30576,9 @@
     "id": "qi-user-pw-update-73",
     "path": "/api/users/9",
     "result": {
-      "status": 500,
+      "status": 400,
       "body": {
-        "error": "hash failed"
+        "error": "password must be 8-72 bytes"
       }
     }
   },

@@ -206,7 +206,9 @@ func dao11fLookup(t *testing.T, fail, blocked bool) {
 			t.Fatalf("decision rows=%+v; want one", rows)
 		}
 		wantStatus, wantReason, wantRequests := "success", "", 1
-		if blocked {
+		if fail {
+			wantStatus, wantReason, wantRequests = "skipped", "precondition_lookup_failed", 0
+		} else if blocked {
 			wantStatus, wantReason, wantRequests = "skipped", "precondition_not_matched", 0
 		}
 		if rows[0].Status != wantStatus || rows[0].SkipReason != wantReason || d.count() != wantRequests {
@@ -222,8 +224,8 @@ func dao11fLookup(t *testing.T, fail, blocked bool) {
 		needle := "ERROR action: preconditions lookup"
 		if count := strings.Count(text, needle); count != wantCount {
 			t.Errorf("lookup ERROR lines=%d; want %d; log=%q", count, wantCount, text)
-		} else if fail && !strings.Contains(text, "action=10 attack=20: dao11f lookup unavailable; falling back to legacy preconditions") {
-			t.Errorf("lookup ERROR missing identity or fallback detail: %q", text)
+		} else if fail && (!strings.Contains(text, "action=10 attack=20: dao11f lookup unavailable") || strings.Contains(text, "falling back")) {
+			t.Errorf("lookup ERROR missing identity or reporting fallback: %q", text)
 		} else {
 			t.Logf("lookup ERROR lines=%d: PASS", count)
 		}
@@ -235,6 +237,6 @@ func dao11fLookup(t *testing.T, fail, blocked bool) {
 	})
 }
 
-func TestDao11f_G3_A_LookupErrorEmptyLegacy(t *testing.T) { dao11fLookup(t, true, false) }
-func TestDao11f_G3_B_LookupErrorUnmetLegacy(t *testing.T) { dao11fLookup(t, true, true) }
+func TestDao11f_G3_A_SkipOnErrorEmptyLegacy(t *testing.T) { dao11fLookup(t, true, false) }
+func TestDao11f_G3_B_SkipOnErrorUnmetLegacy(t *testing.T) { dao11fLookup(t, true, true) }
 func TestDao11f_G3_C_LookupSuccess(t *testing.T)          { dao11fLookup(t, false, false) }

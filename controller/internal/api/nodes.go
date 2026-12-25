@@ -80,6 +80,18 @@ func getNode(deps Dependencies) gin.HandlerFunc {
 	}
 }
 
+func (deps Dependencies) lockNode(c *gin.Context, id string) func() {
+	if deps.NodeSessions == nil {
+		return func() {}
+	}
+	unlock, err := deps.NodeSessions.LockNode(c.Request.Context(), id)
+	if err != nil {
+		errResponse(c, http.StatusRequestTimeout, "request canceled")
+		return nil
+	}
+	return unlock
+}
+
 func updateNode(deps Dependencies) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
@@ -95,22 +107,51 @@ func updateNode(deps Dependencies) gin.HandlerFunc {
 			errResponse(c, http.StatusBadRequest, "mode must be 'xdp' or 'flow'")
 			return
 		}
-		node, err := deps.Store.Nodes().Get(c, c.Param("id"))
-		if err != nil {
+		nodeID := c.Param("id")
+		unlock := deps.lockNode(c, nodeID)
+		if unlock == nil {
+			return
+		}
+		var old store.Node
+		var canceled bool
+		node, err := func() (*store.Node, error) {
+			defer unlock()
+			ctx := c.Request.Context()
+			node, err := deps.Store.Nodes().Get(ctx, nodeID)
+			if err != nil {
+				canceled = ctx.Err() != nil
+				return nil, err
+			}
+			old = *node
+			if req.Description != "" {
+				node.Description = req.Description
+			}
+			if req.Mode != "" {
+				node.Mode = req.Mode
+			}
+			if req.Enabled != nil {
+				node.Enabled = *req.Enabled
+			}
+			if err := ctx.Err(); err != nil {
+				canceled = true
+				return nil, err
+			}
+			err = deps.Store.Nodes().Update(ctx, node)
+			// A write error can arrive after the database has committed.
+			if !node.Enabled && deps.NodeSessions != nil {
+				deps.NodeSessions.RevokeNode(nodeID)
+			}
+			return node, err
+		}()
+		if canceled {
+			errResponse(c, http.StatusRequestTimeout, "request canceled")
+			return
+		}
+		if node == nil {
 			errResponse(c, http.StatusNotFound, "node not found")
 			return
 		}
-		old := *node
-		if req.Description != "" {
-			node.Description = req.Description
-		}
-		if req.Mode != "" {
-			node.Mode = req.Mode
-		}
-		if req.Enabled != nil {
-			node.Enabled = *req.Enabled
-		}
-		if err := deps.Store.Nodes().Update(c, node); err != nil {
+		if err != nil {
 			dbError(c, "", err)
 			return
 		}
@@ -122,24 +163,58 @@ func updateNode(deps Dependencies) gin.HandlerFunc {
 func deleteNode(deps Dependencies) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		nodeID := c.Param("id")
-		var old any = gin.H{"id": nodeID}
-		if node, err := deps.Store.Nodes().Get(c, nodeID); err == nil && node != nil {
-			old = *node
-		}
-		// Cascade: delete flow listeners (sources cascade via FK) before deleting node
-		listeners, err := deps.Store.FlowListeners().List(c, nodeID)
-		if err != nil {
-			dbError(c, "failed to list flow listeners: ", err)
+		unlock := deps.lockNode(c, nodeID)
+		if unlock == nil {
 			return
 		}
-		for _, l := range listeners {
-			if err := deps.Store.FlowListeners().Delete(c, l.ID); err != nil {
-				dbError(c, "failed to delete flow listener: ", err)
-				return
+		var old any = gin.H{"id": nodeID}
+		var prefix string
+		var canceled bool
+		err := func() error {
+			defer unlock()
+			ctx := c.Request.Context()
+			if node, err := deps.Store.Nodes().Get(ctx, nodeID); err == nil && node != nil {
+				old = *node
 			}
+			if ctx.Err() != nil {
+				canceled = true
+				return ctx.Err()
+			}
+			// Cascade: delete flow listeners (sources cascade via FK) before deleting node
+			listeners, err := deps.Store.FlowListeners().List(ctx, nodeID)
+			if err != nil {
+				canceled = ctx.Err() != nil
+				prefix = "failed to list flow listeners: "
+				return err
+			}
+			if ctx.Err() != nil {
+				canceled = true
+				return ctx.Err()
+			}
+			// Once deletion starts, finish the cascade even if the request is canceled.
+			for _, l := range listeners {
+				if err = deps.Store.FlowListeners().Delete(c, l.ID); err != nil {
+					prefix = "failed to delete flow listener: "
+					break
+				}
+			}
+			if err == nil {
+				err = deps.Store.Nodes().Delete(c, nodeID)
+			}
+			if deps.NodeSessions != nil {
+				deps.NodeSessions.RevokeNode(nodeID)
+			}
+			if err == nil && deps.NodeState != nil {
+				deps.NodeState.ClearNode(nodeID)
+			}
+			return err
+		}()
+		if canceled {
+			errResponse(c, http.StatusRequestTimeout, "request canceled")
+			return
 		}
-		if err := deps.Store.Nodes().Delete(c, nodeID); err != nil {
-			dbError(c, "", err)
+		if err != nil {
+			dbError(c, prefix, err)
 			return
 		}
 		auditDirect(c, deps, "node", nodeID, "delete", makeDiff(old, nil))

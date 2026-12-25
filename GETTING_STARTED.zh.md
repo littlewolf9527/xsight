@@ -21,7 +21,7 @@ xSight 由两个程序组成：
 |---|---|
 | CPU 架构（node，XDP 模式） | 仅 x86_64：BPF 绑定由 `bpf2go -target amd64` 生成 |
 | Linux 内核（node，XDP 模式） | 5.18 及以上，且带 BTF（存在 `/sys/kernel/btf/vmlinux`）。XDP 程序使用 `bpf_xdp_load_bytes` 辅助函数。已在 Debian 13、内核 6.12 上验证。 |
-| Go | 1.25 及以上（controller 模块要求 1.25，node 模块要求 1.24） |
+| Go | 1.26 及以上（两个模块都要求 1.26；本机版本低于 1.26.12 时，编译会自动下载该工具链，设了 `GOTOOLCHAIN=local` 除外） |
 | Node.js | 22.12+（构建）；跑控制台测试需 22.22.2+ 或 24.15+ |
 | BPF 构建工具（node） | `clang`、`llvm`、libbpf 头文件和 `bpftool`（Debian 包名：`clang llvm libbpf-dev bpftool`） |
 | 数据库 | PostgreSQL 15+，配合 TimescaleDB 2.x 扩展。**不支持** SQLite：`driver: sqlite` 能通过配置校验，但 controller 启动即以 `SQLite driver not yet implemented` 退出。 |

@@ -267,11 +267,13 @@ func (p *Publisher) appendFlowConfig(ctx context.Context, wc *pb.WatchConfig, no
 				continue
 			}
 			flc.Sources = append(flc.Sources, &pb.FlowSourceConfig{
-				DeviceIp:   s.DeviceIP,
-				SampleMode: s.SampleMode,
-				SampleRate: int32(s.SampleRate),
-				Name:       s.Name,
-				Enabled:    s.Enabled,
+				DeviceIp:     s.DeviceIP,
+				SenderIp:     s.SenderIP,
+				VerifySender: s.VerifySender,
+				SampleMode:   s.SampleMode,
+				SampleRate:   int32(s.SampleRate),
+				Name:         s.Name,
+				Enabled:      s.Enabled,
 			})
 		}
 		wc.FlowListeners = append(wc.FlowListeners, flc)

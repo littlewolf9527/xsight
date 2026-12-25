@@ -17,6 +17,8 @@ import (
 	"github.com/littlewolf9527/xsight/controller/internal/tracker"
 )
 
+const maxListOffset = 100000
+
 func listAttacks(deps Dependencies) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		filter := store.AttackFilter{
@@ -78,17 +80,22 @@ func listAttacks(deps Dependencies) gin.HandlerFunc {
 		if off := c.Query("offset"); off != "" {
 			filter.Offset, _ = strconv.Atoi(off)
 		}
+		if filter.Offset > maxListOffset {
+			errResponse(c, http.StatusBadRequest, "offset must not exceed 100000")
+			return
+		}
 		// Hard cap to prevent oversized responses
 		if filter.Limit > 200 {
 			filter.Limit = 200
 		}
 
-		attacks, err := deps.Store.Attacks().List(c, filter)
+		ctx := c.Request.Context()
+		attacks, err := deps.Store.Attacks().List(ctx, filter)
 		if err != nil {
 			dbError(c, "", err)
 			return
 		}
-		total, err := deps.Store.Attacks().Count(c, filter)
+		total, err := deps.Store.Attacks().Count(ctx, filter)
 		if err != nil {
 			dbError(c, "", err)
 			return
@@ -822,11 +829,15 @@ func listAuditLog(deps Dependencies) gin.HandlerFunc {
 		if off := c.Query("offset"); off != "" {
 			filter.Offset, _ = strconv.Atoi(off)
 		}
+		if filter.Offset > maxListOffset {
+			errResponse(c, http.StatusBadRequest, "offset must not exceed 100000")
+			return
+		}
 		if filter.Limit > 200 {
 			filter.Limit = 200
 		}
 
-		logs, err := deps.Store.AuditLog().List(c, filter)
+		logs, err := deps.Store.AuditLog().List(c.Request.Context(), filter)
 		if err != nil {
 			dbError(c, "", err)
 			return

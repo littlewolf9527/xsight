@@ -185,7 +185,10 @@ func TestD2A_B25_DeleteErrorRedaction(t *testing.T) {
 			if kind == "plain_404" && !strings.Contains(detail, "DELETE route not found; check connector API URL (expected versioned API base)") {
 				t.Error("404 diagnostic changed")
 			}
-			if (kind == "transport_error" || kind == "malformed_location_301") && !strings.Contains(detail, "result unknown; will retry") {
+			if kind == "malformed_location_301" && !strings.Contains(detail, "HTTP 301") {
+				t.Error("redirect status missing")
+			}
+			if kind == "transport_error" && !strings.Contains(detail, "result unknown; will retry") {
 				t.Error("unknown result diagnostic missing")
 			}
 		})

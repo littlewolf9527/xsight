@@ -12,12 +12,14 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/littlewolf9527/xsight/controller/internal/action"
 	"github.com/littlewolf9527/xsight/controller/internal/store"
 )
 
 var vtyshHTTPTimeout = 25 * time.Second
 var vtyshHTTPWaitDelay = 2 * time.Second
 var errVtyshHTTPTimeout = errors.New("vtysh timed out")
+var routeQuerySlots = make(chan struct{}, 2)
 
 func runVtyshHTTP(ctx context.Context, path string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, path, args...)
@@ -204,26 +206,52 @@ func deleteBGPConnector(deps Dependencies) gin.HandlerFunc {
 // listBGPRoutes returns the current BGP RIB for the connector's address family.
 func listBGPRoutes(deps Dependencies) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		ctx, cancel := context.WithTimeout(c, vtyshHTTPTimeout)
+		select {
+		case routeQuerySlots <- struct{}{}:
+			defer func() { <-routeQuerySlots }()
+		default:
+			errResponse(c, http.StatusTooManyRequests, "too many concurrent route queries")
+			return
+		}
+		ctx, cancel := context.WithTimeout(c.Request.Context(), vtyshHTTPTimeout)
 		defer cancel()
 		id, _ := strconv.Atoi(c.Param("id"))
-		conn, err := deps.Store.BGPConnectors().Get(c, id)
+		conn, err := deps.Store.BGPConnectors().Get(ctx, id)
 		if err != nil {
+			if ctx.Err() == context.DeadlineExceeded {
+				errResponse(c, http.StatusGatewayTimeout, "route query timed out")
+				return
+			}
 			errResponse(c, http.StatusNotFound, "bgp connector not found")
 			return
 		}
 		// Show both IPv4 and IPv6 BGP RIB — partial success is OK
-		var out4, out6 []byte
+		run := func(command string, out *action.CappedBuffer) error {
+			cmd := exec.CommandContext(ctx, conn.VtyshPath, "-c", command)
+			cmd.WaitDelay = vtyshHTTPWaitDelay
+			cmd.Stdout, cmd.Stderr = out, out
+			dl, _ := ctx.Deadline()
+			budget := time.Until(dl)
+			err := cmd.Run()
+			if err == nil || errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+				return nil
+			}
+			if ctx.Err() == context.DeadlineExceeded {
+				return fmt.Errorf("%w after %s: %w", errVtyshHTTPTimeout, budget, err)
+			}
+			return err
+		}
+		out4, out6 := action.NewCappedBuffer(1<<20), action.NewCappedBuffer(1<<20)
 		var err4, err6 error
 		var wg sync.WaitGroup
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			out4, err4 = runVtyshHTTP(ctx, conn.VtyshPath, "-c", "show ip bgp ipv4 unicast")
+			err4 = run("show ip bgp ipv4 unicast", out4)
 		}()
 		go func() {
 			defer wg.Done()
-			out6, err6 = runVtyshHTTP(ctx, conn.VtyshPath, "-c", "show ip bgp ipv6 unicast")
+			err6 = run("show ip bgp ipv6 unicast", out6)
 		}()
 		wg.Wait()
 		if err4 != nil && err6 != nil {
@@ -232,13 +260,19 @@ func listBGPRoutes(deps Dependencies) gin.HandlerFunc {
 		}
 		var combined string
 		if err4 == nil {
-			combined += string(out4)
+			combined += string(out4.Bytes())
 		}
-		if err6 == nil && len(out6) > 0 && !strings.Contains(string(out6), "No BGP prefixes displayed") {
+		if err6 == nil && len(out6.Bytes()) > 0 && !strings.Contains(string(out6.Bytes()), "No BGP prefixes displayed") {
 			if combined != "" {
 				combined += "\n--- IPv6 ---\n"
 			}
-			combined += string(out6)
+			combined += string(out6.Bytes())
+		}
+		if out4.Truncated || out6.Truncated {
+			if combined != "" && !strings.HasSuffix(combined, "\n") {
+				combined += "\n"
+			}
+			combined += "[output truncated to 1 MiB per address family]"
 		}
 		ok(c, gin.H{"output": combined})
 	}

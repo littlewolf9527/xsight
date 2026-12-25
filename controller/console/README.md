@@ -196,7 +196,7 @@ mock 模式：`qh`（多 listener 夹具与第二个 Flow 节点 `flow-d`）· `
 后端回 `409 {"error":"at least one enabled admin is required"}`，不改库、不写审计、不刷新 `updated_at`（旧令牌仍有效）。
 判定在 store 层（`store.ErrLastAdmin`）：PG 的 `Update` / `Delete` 在 READ COMMITTED 事务里先取全局事务级咨询锁
 （`userAdminLockKey`），再读当前行和其余计入行，所以并发的降级 / 删除不会两边都通过；`Create` 不取锁。
-PUT 的次序：400 → 404 `user not found` → 500 `hash failed` → 409 最后 admin → 库错误。页面原样显示该原文，写闸结束后重拉。
+PUT 的次序：400（请求体）→ 404 `user not found` → 400（角色、密码长度）→ 409 最后 admin → 库错误。页面原样显示该原文，写闸结束后重拉。
 内存仓储（`fe_parity_mem_test.go`）与 mock（`mock/users.ts`）同语义，判定先于用户名重复检查；差分末尾 `qj-*` 十步覆盖。
 真库格 `TestQJLastAdmin*`（顺序语义、零计入起点、`pg_locks` 同键锁等待见证、20 轮并发）只在设置 `XSIGHT_TEST_ADMIN_DSN` 时运行。
 mock 的用户写不追加审计行；既有模式的回包不变。
@@ -217,9 +217,8 @@ G-cidr 在 TypeScript 与 Go 中分别检查全部 75 条语料（53 条规范�
 `TestFEParityPG` 还会对 live PG 逐条重查；语料未覆盖的写法不声称与 PG 一致。
 `inet-corpus.json` 同样只由验证者从真库 `SELECT $1::inet::text` 取得（43 条，Go `net.ParseIP` 接受 28 条），
 G-inet 在 TypeScript 与 Go 中分别检查，`TestFEParityPG` 逐条 live 重查。
-清单里只有五步的写请求预期 500，均不落行、不耗号：`qh-source-int32-overflow` 与 `qh-source-int32-update-overflow`
-回 `{"error":"database error"}`（`sample_rate` 超出 INT 范围，pgx 编码失败）；`qi-user-pw-73`、`qi-user-pw-multibyte`
-与 `qi-user-pw-update-73` 回 `{"error":"hash failed"}`（bcrypt 拒绝超过 72 个 UTF-8 字节的密码，编辑按 trim 后的值算）。
+清单里只有两步的写请求预期 500，均不落行、不耗号：`qh-source-int32-overflow` 与 `qh-source-int32-update-overflow`
+回 `{"error":"database error"}`（`sample_rate` 超出 INT 范围，pgx 编码失败）。密码长度不合（8–72 个 UTF-8 字节，编辑按 trim 后的值算）是普通的 400。
 两处执行器按步 id + 方法 + 路径放行，并逐字比对该步登记的原文；其余步仍要求 < 500。
 差分执行器不接配置发布，运行期只会写出 `node` / `user` 审计行，时间为运行时刻（晚于固定时钟）。
 因此清单里的审计读步一律带 `to`，且不晚于 `2026-10-28T00:00:00.000Z`，只看种子行（`tests/parity.test.ts` 的 G-audit-window 强制）；

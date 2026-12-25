@@ -667,8 +667,7 @@ func dao14ACKFixture(t *testing.T, nodes *dao14Nodes) pb.XSightServiceClient {
 	t.Helper()
 	lis := &dao7Listener{Listener: bufconn.Listen(1 << 20)}
 	h := NewGRPCHandler(GRPCHandlerConfig{Store: &dao14Store{nodes: nodes}, NodeState: NewNodeState()})
-	srv := grpc.NewServer()
-	pb.RegisterXSightServiceServer(srv, h)
+	srv := NewServer(h).grpcServer
 	done := make(chan struct{})
 	go func() { defer close(done); _ = srv.Serve(lis) }()
 	t.Cleanup(func() { srv.Stop(); <-done })

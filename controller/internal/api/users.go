@@ -23,6 +23,14 @@ func listUsers(deps Dependencies) gin.HandlerFunc {
 	}
 }
 
+func validUserRole(role string) bool {
+	return role == "admin" || role == "operator" || role == "viewer"
+}
+
+func validPasswordLength(password string) bool {
+	return len(password) >= 8 && len(password) <= 72
+}
+
 func createUser(deps Dependencies) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var req struct {
@@ -34,8 +42,15 @@ func createUser(deps Dependencies) gin.HandlerFunc {
 			errResponse(c, http.StatusBadRequest, err.Error())
 			return
 		}
+		if !validPasswordLength(req.Password) {
+			errResponse(c, http.StatusBadRequest, "password must be 8-72 bytes")
+			return
+		}
 		if req.Role == "" {
 			req.Role = "viewer"
+		} else if !validUserRole(req.Role) {
+			errResponse(c, http.StatusBadRequest, "role must be admin, operator or viewer")
+			return
 		}
 		hash, err := hashPassword(req.Password)
 		if err != nil {
@@ -74,12 +89,21 @@ func updateUser(deps Dependencies) gin.HandlerFunc {
 			errResponse(c, http.StatusNotFound, "user not found")
 			return
 		}
+		if req.Role != "" && req.Role != user.Role && !validUserRole(req.Role) {
+			errResponse(c, http.StatusBadRequest, "role must be admin, operator or viewer")
+			return
+		}
+		pw := strings.TrimSpace(req.Password)
+		if pw != "" && !validPasswordLength(pw) {
+			errResponse(c, http.StatusBadRequest, "password must be 8-72 bytes")
+			return
+		}
 		old := userAuditView(user)
 		passwordChanged := false
 		if req.Username != "" {
 			user.Username = req.Username
 		}
-		if pw := strings.TrimSpace(req.Password); pw != "" {
+		if pw != "" {
 			hash, err := hashPassword(pw)
 			if err != nil {
 				errResponse(c, http.StatusInternalServerError, "hash failed")

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -524,7 +525,7 @@ func executeXDrop(
 		if conn.TimeoutMs > 0 {
 			timeout = time.Duration(conn.TimeoutMs) * time.Millisecond
 		}
-		client := &http.Client{Timeout: timeout}
+		client := &http.Client{Timeout: timeout, Transport: NoRedirectTransport{Base: http.DefaultTransport}}
 
 		// For unblock, select owned artifacts from xdrop_active_rules.
 		// Each rule may have a different unblock_delay_minutes from its originating on_detected action.
@@ -794,16 +795,26 @@ func executeXDrop(
 				continue
 			}
 
-			respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-			resp.Body.Close()
-
 			statusCode := resp.StatusCode
 			execLog.StatusCode = &statusCode
-			execLog.ResponseBody = truncateStr(redactXDropError(string(respBody), conn.APIKey), 1024)
+			redirect := RedirectMessage(statusCode)
+			var respBody []byte
+			if redirect == "" {
+				respBody, _ = io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+				execLog.ResponseBody = truncateStr(redactXDropError(string(respBody), conn.APIKey), 1024)
+			}
+			resp.Body.Close()
 
-			if statusCode >= 400 {
+			if redirect != "" {
 				execLog.Status = "failed"
-				execLog.ErrorMessage = redactXDropError(strings.Join(append([]string{XDropHTTPError(statusCode, respBody)}, hints...), "; "), conn.APIKey)
+				execLog.ErrorMessage = redirect
+				execLog.ExternalRuleID = syntheticFailedXDropRuleID(attackDBID, action.ID)
+			} else if statusCode >= 400 {
+				execLog.Status = "failed"
+				execLog.ErrorMessage = XDropHTTPError(statusCode, respBody, conn.APIKey)
+				if len(hints) > 0 {
+					execLog.ErrorMessage += "; " + redactXDropError(strings.Join(hints, "; "), conn.APIKey)
+				}
 				// v1.2 PR-4 bug fix: no real rule ID returned on 4xx/5xx — use a
 				// synthetic one so the failure lands in xdrop_active_rules.
 				if xdropAction != "unblock" {
@@ -1228,16 +1239,33 @@ func finalizeXDropV3Body(body []byte, attack *store.Attack, claimRef string) ([]
 }
 
 // XDropHTTPError preserves the v3 code and field in user-visible failures.
-func XDropHTTPError(status int, body []byte) string {
+func XDropHTTPError(status int, body []byte, key string) string {
+	// Mask keys before truncation. Matching URLs before decoding can consume a JSON escape.
+	text := redactXDropKey(string(body), key)
 	var detail struct{ Code, Field, Message string }
-	if status >= 400 && json.Unmarshal(body, &detail) == nil && detail.Code != "" {
+	var message string
+	if status >= 400 && json.Unmarshal([]byte(text), &detail) == nil && detail.Code != "" {
 		field := ""
 		if detail.Field != "" {
 			field = " field=" + detail.Field
 		}
-		return fmt.Sprintf("HTTP %d %s%s: %s", status, detail.Code, field, detail.Message)
+		message = fmt.Sprintf("HTTP %d %s%s: %s", status, detail.Code, field, detail.Message)
+	} else {
+		message = fmt.Sprintf("HTTP %d: %s", status, truncateStr(text, 1024))
 	}
-	return fmt.Sprintf("HTTP %d: %s", status, truncateStr(string(body), 1024))
+	return redactXDropError(message, key)
+}
+
+func RedactXDropError(detail, key string) string {
+	return redactXDropError(detail, key)
+}
+
+func XDropGetError(err error, key string) string {
+	var u *url.Error
+	for errors.As(err, &u) && u.Err != nil {
+		err = u.Err
+	}
+	return redactXDropError(err.Error(), key)
 }
 
 type XDropDelivery struct {
@@ -1253,12 +1281,17 @@ type XDropDelivery struct {
 }
 
 // QueryXDropDelivery returns nil for an absent rule and retries one stale epoch.
-func QueryXDropDelivery(ctx context.Context, conn store.XDropConnector, ruleID string) (*XDropDelivery, error) {
+func QueryXDropDelivery(ctx context.Context, conn store.XDropConnector, ruleID string) (_ *XDropDelivery, err error) {
+	defer func() {
+		if err != nil {
+			err = errors.New(XDropGetError(err, conn.APIKey))
+		}
+	}()
 	timeout := 10 * time.Second
 	if conn.TimeoutMs > 0 {
 		timeout = time.Duration(conn.TimeoutMs) * time.Millisecond
 	}
-	client := &http.Client{Timeout: timeout}
+	client := &http.Client{Timeout: timeout, Transport: NoRedirectTransport{Base: http.DefaultTransport}}
 	get := func(path string) ([]byte, int, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(conn.APIURL, "/")+path, nil)
 		if err != nil {
@@ -1270,6 +1303,9 @@ func QueryXDropDelivery(ctx context.Context, conn store.XDropConnector, ruleID s
 			return nil, 0, err
 		}
 		defer resp.Body.Close()
+		if message := RedirectMessage(resp.StatusCode); message != "" {
+			return nil, resp.StatusCode, fmt.Errorf("%s", message)
+		}
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 		return body, resp.StatusCode, err
 	}
@@ -1279,7 +1315,7 @@ func QueryXDropDelivery(ctx context.Context, conn store.XDropConnector, ruleID s
 			return nil, err
 		}
 		if status != http.StatusOK {
-			return nil, fmt.Errorf("%s", XDropHTTPError(status, body))
+			return nil, errors.New(XDropHTTPError(status, body, conn.APIKey))
 		}
 		var nodes struct{ Epoch string }
 		if err := json.Unmarshal(body, &nodes); err != nil {
@@ -1301,11 +1337,15 @@ func QueryXDropDelivery(ctx context.Context, conn store.XDropConnector, ruleID s
 			return nil, nil
 		}
 		if status != http.StatusOK {
-			return nil, fmt.Errorf("%s", XDropHTTPError(status, body))
+			return nil, errors.New(XDropHTTPError(status, body, conn.APIKey))
 		}
 		var delivery XDropDelivery
 		if err := json.Unmarshal(body, &delivery); err != nil {
 			return nil, err
+		}
+		for i := range delivery.Nodes {
+			delivery.Nodes[i].Code = redactXDropError(delivery.Nodes[i].Code, conn.APIKey)
+			delivery.Nodes[i].Error = redactXDropError(delivery.Nodes[i].Error, conn.APIKey)
 		}
 		return &delivery, nil
 	}

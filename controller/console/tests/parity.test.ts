@@ -80,10 +80,7 @@ function compare(path: string, a: Result, b: Result) {
 }
 
 const expected500 = `[["qh-source-int32-overflow","POST","/api/flow-sources","database error"],
-["qh-source-int32-update-overflow","PUT","/api/flow-sources/9","database error"],
-["qi-user-pw-73","POST","/api/users","hash failed"],
-["qi-user-pw-multibyte","POST","/api/users","hash failed"],
-["qi-user-pw-update-73","PUT","/api/users/9","hash failed"]]`
+["qh-source-int32-update-overflow","PUT","/api/flow-sources/9","database error"]]`
 function apparatus(id: string, method: string, path: string, result: Result) {
   const context = `${id} apparatus ${method} ${path}`
   expect(result.body, `${context} JSON`).not.toBeUndefined()
@@ -111,20 +108,13 @@ it('G-parity C1 apparatus exact allowlist and payload W37', () => {
   apparatus('ordinary', 'GET', '/api/flow-sources', { status: 200, body: [] })
 })
 
-it.each([
-  ['qi-user-pw-73', 'POST', '/api/users', 'database error'],
-  ['qh-source-int32-overflow', 'POST', '/api/flow-sources', 'hash failed'],
-])('G-parity auth1 apparatus W41 wrong original %s', (id, method, path, error) => {
-  expect(() => apparatus(id, method, path, { status: 500, body: { error } })).toThrow(/apparatus/)
-})
-it('G-parity auth1 reads and unlisted writes cannot use hash failed allowance', () => {
+it('G-parity auth1 rejected passwords have no 500 allowance', () => {
   const failure = { status: 500, body: { error: 'hash failed' } }
-  expect(() => apparatus('qi-user-pw-73', 'GET', '/api/users', failure)).toThrow(/apparatus/)
-  expect(() => apparatus('unlisted-step', 'POST', '/api/users', failure)).toThrow(/apparatus/)
-  expect(() => apparatus('qi-user-pw-update-73', 'PUT', '/api/users/10', failure)).toThrow(/apparatus/)
-  apparatus('qi-user-pw-73', 'POST', '/api/users', failure)
-  apparatus('qi-user-pw-multibyte', 'POST', '/api/users', failure)
-  apparatus('qi-user-pw-update-73', 'PUT', '/api/users/9', failure)
+  for (const [id, method, path] of [['qi-user-pw-73', 'POST', '/api/users'],
+    ['qi-user-pw-multibyte', 'POST', '/api/users'], ['qi-user-pw-update-73', 'PUT', '/api/users/9'],
+    ['qh-source-int32-overflow', 'POST', '/api/flow-sources']] as const) {
+    expect(() => apparatus(id, method, path, failure)).toThrow(/apparatus/)
+  }
 })
 
 describe('G-parity same middleware session, in request order', () => {

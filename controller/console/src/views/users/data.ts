@@ -1,6 +1,7 @@
 import { reactive } from 'vue'
 import { request } from '../../api/client'
 import { state } from '../../state'
+import { trimGoSpace } from './space'
 
 export type UserRow = { id: number; username: string; role: string; enabled: boolean;
   created_at: string; updated_at: string }
@@ -27,7 +28,10 @@ export function userBody(form: UserForm, row?: UserRow) {
 export function userValidation(form: UserForm, row?: UserRow) {
   if (!row && !form.username.trim()) return 'users.needUsername'
   if (!row && form.password === '') return 'users.needPassword'
-  if (row && form.password !== '' && !form.password.trim()) return 'users.blankPassword'
+  if (row && form.password !== '' && !trimGoSpace(form.password)) return 'users.blankPassword'
+  // Same rule as the API: raw bytes on create, trimmed bytes on update.
+  const bytes = new TextEncoder().encode(row ? trimGoSpace(form.password) : form.password).length
+  if (form.password !== '' && (bytes < 8 || bytes > 72)) return 'users.passwordLength'
   return ''
 }
 export function adminGuard(users: UserRow[], row: UserRow, next: 'delete' | Pick<UserForm, 'role' | 'enabled'>) {

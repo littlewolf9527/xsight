@@ -57,6 +57,10 @@ ARP 和 IPv6 NDP（ICMPv6 133–137，含单层 VLAN）走 `XDP_PASS`。
 
 在 Controller Web UI 的「检测 → Flow」页（「Flow 配置」）用「添加 Listener」和「添加数据源」配置采集，需要 admin；不在本地配置文件设置。
 
+sFlow 用报文内的 agent IP 登记设备 IP。开启发送源校验后，节点将 UDP 源地址与 `sender_ip` 比对，留空时与设备 IP 比对。节点在解码前丢弃不符报文，并按来源上报丢弃报文数和最近一次不符的源 IP。NetFlow 和 IPFIX 仍只按 UDP 源地址识别来源。
+
+请先升级节点，或与 Controller 同时升级，再开启校验。旧节点即使在控制台显示「已同步」，也会忽略新设置。能伪造预期 UDP 源 IP 的发送方仍可通过校验。请用防火墙或专网隔离导出设备与节点之间的通信。
+
 ## gRPC 数据流
 
 Node 是 **gRPC 客户端**，主动连接 Controller。不暴露 REST API；除可选 pprof 外，Flow 模式还按 controller 下发的配置绑定 UDP Flow 监听端口。实际使用三条数据流；`CriticalEventStream` 在协议中保留但不打开：
@@ -70,14 +74,14 @@ Node 是 **gRPC 客户端**，主动连接 Controller。不暴露 REST API；除
 
 完整 gRPC 消息类型文档见 [API.zh.md](API.zh.md)。
 
-**安全：** gRPC 链路为明文，且某节点首次握手成功后，Controller 按每条消息里的 `node_id` 接收统计，因此 Node 与 Controller 只应部署在可信网络内或加密隧道中。详见 [API.zh.md — 安全说明](API.zh.md#安全说明)。
+**安全：** gRPC 链路为明文，节点的 API 密钥也以明文传输，因此 Node 与 Controller 只应部署在可信网络内或加密隧道中。详见 [API.zh.md — 安全说明](API.zh.md#安全说明)。
 
 ## 编译
 
 两种模式的 Node 都按 **Linux x86_64** 编译（bpf2go 以 `-target amd64` 运行）。要求：
 
 - 运行 XDP 模式需要 Linux 5.18+（XDP 程序使用 `bpf_xdp_load_bytes`）；在 Debian 13 / kernel 6.12 上验证
-- Go 1.24+、`clang`、`llvm-strip`、`bpftool` 与 libbpf 头文件（如 `libbpf-dev`）
+- Go 1.26+、`clang`、`llvm-strip`、`bpftool` 与 libbpf 头文件（如 `libbpf-dev`）
 - `bpf/vmlinux.h`，仓库中不带。请在带 BTF 的主机上生成：
 
 ```bash
@@ -130,7 +134,7 @@ flow 模式节点收到 SIGHUP 会直接退出，不支持此重载路径。随�
 
 首次启动前，先在 Controller 上注册该节点（Web UI **节点 → 添加节点** 或 `POST /api/nodes`；Flow 节点模式须选 Flow），填写 `node_id` 和一个 API 密钥。`auth.node_api_key` 必须就是这个密钥；它不是 Controller REST 接口的 `auth.api_key`。未注册的节点以 `node not found` 被拒，密钥不符以 `invalid api_key` 被拒。
 
-XDP 模式下，超过 32 核的主机须显式设置 `parse_workers`（1–16）。
+XDP 模式下，`parse_workers` 默认为逻辑核数的一半，向下取整，最低为 1，最高为 16。也可显式指定 1 到 16 之间的整数。
 
 复制 `config.example.yaml` 并编辑：
 
@@ -155,7 +159,7 @@ auth:
   node_api_key: "CHANGE_ME"    # Controller 上为该 node_id 注册的密钥
 
 # 可选调优（仅 xdp 模式）
-# parse_workers: 4             # 默认 = NumCPU/2，范围 1-16
+# parse_workers: 4             # 默认将 NumCPU/2 向下取整，最低 1，最高 16
 # pprof: false                 # pprof 监听 127.0.0.1:6061
 ```
 

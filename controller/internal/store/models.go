@@ -483,15 +483,17 @@ type FlowListener struct {
 
 // v3.0: FlowSource represents an exporter device sending flow data to a listener.
 type FlowSource struct {
-	ID          int       `json:"id"`
-	ListenerID  int       `json:"listener_id"`
-	Name        string    `json:"name"`
-	DeviceIP    string    `json:"device_ip"`
-	SampleMode  string    `json:"sample_mode"` // "auto" | "force" | "none"
-	SampleRate  int       `json:"sample_rate"`
-	Description string    `json:"description"`
-	Enabled     bool      `json:"enabled"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID           int       `json:"id"`
+	ListenerID   int       `json:"listener_id"`
+	Name         string    `json:"name"`
+	DeviceIP     string    `json:"device_ip"`
+	SenderIP     string    `json:"sender_ip"`
+	VerifySender bool      `json:"verify_sender"`
+	SampleMode   string    `json:"sample_mode"` // "auto" | "force" | "none"
+	SampleRate   int       `json:"sample_rate"`
+	Description  string    `json:"description"`
+	Enabled      bool      `json:"enabled"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 // FlowLogFilter for querying flow_logs.

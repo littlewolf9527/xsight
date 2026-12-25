@@ -21,7 +21,7 @@ Examples use documentation addresses: the controller is `192.0.2.10`, watched ne
 |---|---|
 | CPU architecture (node, XDP mode) | x86_64 only: the BPF bindings are generated with `bpf2go -target amd64` |
 | Linux kernel (node, XDP mode) | 5.18 or later, with BTF (`/sys/kernel/btf/vmlinux` present). The XDP program uses the `bpf_xdp_load_bytes` helper. Verified on Debian 13 with kernel 6.12. |
-| Go | 1.25 or later (the controller module requires 1.25; the node module requires 1.24) |
+| Go | 1.26 or later (both modules require 1.26; the build downloads the Go 1.26.12 toolchain automatically if yours is older, unless `GOTOOLCHAIN=local` is set) |
 | Node.js | 22.12+ to build; 22.22.2+ or 24.15+ to run the console tests |
 | BPF build tools (node) | `clang`, `llvm`, libbpf headers and `bpftool` (Debian packages: `clang llvm libbpf-dev bpftool`) |
 | Database | PostgreSQL 15+ with the TimescaleDB 2.x extension. SQLite is **not** supported: `driver: sqlite` passes config validation but the controller exits with `SQLite driver not yet implemented`. |

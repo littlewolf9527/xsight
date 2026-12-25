@@ -1,22 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import { usersSession } from '../mock/users'
-import { userBody } from '../src/views/users/data'
-import { notifications } from '../src/notifications'
-import { body, clickText, dialog, domClick, mountQE, textInput, writes } from './qe-harness'
+import { userBody, userValidation } from '../src/views/users/data'
+import { clickText, dialog, domClick, mountQE, textInput, writes } from './qe-harness'
 
 const form = { username: 'parity-pw-test', password: 'x'.repeat(72), role: 'viewer', enabled: true }
-const failure = { status: 500, body: { error: 'hash failed' } }
+const failure = { status: 400, body: { error: 'password must be 8-72 bytes' } }
 const row = { id: 2, username: 'noc-01', role: 'operator', enabled: true, created_at: '', updated_at: '' }
 const at = Date.parse('2026-10-28T00:00:00.000Z')
-describe('auth1 bcrypt boundary and Go handler ordering', () => {
-  it('POST validates required username before hashing', () => {
+describe('auth1 password length and Go handler ordering', () => {
+  it('POST validates required username before the length check', () => {
     const mock = usersSession('qi', at)
     expect(mock('/api/users', 'POST', userBody({ ...form, username: '', password: 'x'.repeat(73) })))
       .toEqual({ status: 400, body: {
         error: "Key: 'Username' Error:Field validation for 'Username' failed on the 'required' tag",
       } })
   })
-  it('POST hashes raw whitespace and hashes before duplicate INSERT', () => {
+  it('POST counts raw whitespace and checks length before duplicate INSERT', () => {
     const mock = usersSession('qi', at)
     expect(mock('/api/users', 'POST', userBody({ ...form, password: ' ' + form.password + ' ' })))
       .toEqual(failure)
@@ -24,12 +23,12 @@ describe('auth1 bcrypt boundary and Go handler ordering', () => {
       .toEqual(failure)
     expect(mock('/api/users', 'POST', userBody(form))).toEqual({ status: 201, body: { id: 5 } })
   })
-  it('PUT missing row returns 404 before hashing', () => {
+  it('PUT missing row returns 404 before the length check', () => {
     const mock = usersSession('qi', at)
     expect(mock('/api/users/999', 'PUT', userBody({ ...form, password: 'x'.repeat(73) }, row)))
       .toEqual({ status: 404, body: { error: 'user not found' } })
   })
-  it('PUT hash failure changes neither role, enabled nor timestamps', () => {
+  it('PUT rejected length changes neither role, enabled nor timestamps', () => {
     const mock = usersSession('qi', at), before = mock('/api/users')
     expect(mock('/api/users/2', 'PUT', userBody({ ...form, enabled: false, password: 'x'.repeat(73) }, row)))
       .toEqual(failure)
@@ -54,28 +53,45 @@ describe('auth1 bcrypt boundary and Go handler ordering', () => {
     expect(mock('/api/users/2', 'PUT', userBody({ ...form, password: 'x'.repeat(36) + ' ' + 'x'.repeat(36) }, row)))
       .toEqual(failure)
   })
+  it.each([[7, 400], [8, 200], [72, 200], [73, 400]])('PUT %i bytes answers %i', (length, status) => {
+    expect(usersSession('qi', at)('/api/users/2', 'PUT', { password: 'x'.repeat(length) })!.status).toBe(status)
+  })
+  it('only known roles are accepted, while a stored unknown role may be sent back unchanged', () => {
+    const mock = usersSession('qi', at), bad = { status: 400, body: { error: 'role must be admin, operator or viewer' } }
+    for (const role of ['root', 'admin ']) {
+      expect(mock('/api/users', 'POST', { ...form, role })).toEqual(bad)
+      expect(mock('/api/users/2', 'PUT', { role })).toEqual(bad)
+    }
+    const legacy = usersSession('qi-legacy-role', at)
+    expect(legacy('/api/users/2', 'PUT', { role: 'legacy-x' })!.status).toBe(200)
+    expect((legacy('/api/users')!.body as { role: string }[])[1]!.role).toBe('legacy-x')
+    expect(legacy('/api/users/3', 'PUT', { role: 'legacy-x' })).toEqual(bad)
+    for (const role of ['admin', 'operator', 'viewer']) {
+      expect(mock('/api/users', 'POST', { ...form, username: 'parity-' + role, role })!.status).toBe(201)
+    }
+  })
 })
-describe('auth1 page keeps backend hash failed original', () => {
-  it('POST multibyte password reaches mock, keeps drawer and shows original', async () => {
+describe('auth1 page blocks an unusable password length', () => {
+  it.each([[0x85, ''], [0xfeff, 'users.passwordLength']])('edit trims the same whitespace as Go: %i', (codepoint, want) => {
+    const password = String.fromCodePoint(codepoint) + 'x'.repeat(72)
+    expect(userValidation({ ...form, password }, row)).toBe(want)
+  })
+  it('POST multibyte password counts bytes, keeps the drawer and sends nothing', async () => {
     const { w } = await mountQE('/users', undefined, true, 'qi')
     await clickText(w, '添加用户')
     await textInput('用户名', 'parity-pw-page')
     await textInput('密码', '中'.repeat(25))
     await domClick('创建')
-    expect(writes()).toHaveLength(1)
-    expect(body()).toEqual({ username: 'parity-pw-page', password: '中'.repeat(25), role: 'viewer' })
-    expect(dialog().querySelector('[role=alert]')?.textContent).toBe('hash failed')
-    expect(notifications.at(-1)?.message).toBe('hash failed')
+    expect(writes()).toHaveLength(0)
+    expect(dialog().querySelector('[role=alert]')?.textContent).toBe('密码须为 8–72 字节（常用汉字占 3 字节）')
     expect(w.findAll('[data-user]')).toHaveLength(4)
   })
-  it('PUT 73-byte password reaches mock and keeps editor with original', async () => {
+  it('PUT 73-byte password keeps the editor and sends nothing', async () => {
     const { w } = await mountQE('/users', undefined, true, 'qi')
     await w.get('[data-user="2"]').trigger('click')
     await textInput('新密码', 'x'.repeat(73))
     await domClick('保存')
-    expect(writes()).toHaveLength(1)
-    expect(body()).toEqual({ role: 'operator', enabled: true, password: 'x'.repeat(73) })
-    expect(dialog().querySelector('[role=alert]')?.textContent).toBe('hash failed')
-    expect(notifications.at(-1)?.message).toBe('hash failed')
+    expect(writes()).toHaveLength(0)
+    expect(dialog().querySelector('[role=alert]')?.textContent).toBe('密码须为 8–72 字节（常用汉字占 3 字节）')
   })
 })

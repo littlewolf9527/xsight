@@ -235,7 +235,11 @@ func testXDropConnector(deps Dependencies) gin.HandlerFunc {
 		healthURL := strings.TrimRight(conn.APIURL, "/") + "/auth/me"
 		req, err := http.NewRequestWithContext(c, http.MethodGet, healthURL, nil)
 		if err != nil {
-			errResponse(c, http.StatusBadRequest, "invalid connector URL: "+err.Error())
+			errResponse(c, http.StatusBadRequest, "invalid connector URL")
+			return
+		}
+		if req.URL.Hostname() == "" || (req.URL.Scheme != "http" && req.URL.Scheme != "https") {
+			ok(c, gin.H{"success": false, "error": "invalid connector URL"})
 			return
 		}
 		action.SetXDropAuth(req, conn.APIKey)
@@ -244,24 +248,34 @@ func testXDropConnector(deps Dependencies) gin.HandlerFunc {
 		if timeout == 0 {
 			timeout = 10 * time.Second
 		}
-		client := &http.Client{Timeout: timeout}
+		client := &http.Client{Timeout: timeout, Transport: action.NoRedirectTransport{Base: http.DefaultTransport}}
 
 		resp, err := client.Do(req)
 		if err != nil {
-			ok(c, gin.H{"success": false, "error": fmt.Sprintf("health check failed: %v", err)})
+			ok(c, gin.H{"success": false, "error": "health check failed: " + action.XDropGetError(err, conn.APIKey)})
 			return
 		}
 		defer resp.Body.Close()
 
+		if message := action.RedirectMessage(resp.StatusCode); message != "" {
+			result := gin.H{"success": false, "status_code": resp.StatusCode, "kind": "", "name": ""}
+			result["error"] = message
+			ok(c, result)
+			return
+		}
 		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 		var identity struct{ Kind, Name string }
 		decodeErr := json.Unmarshal(body, &identity)
 		success := resp.StatusCode == http.StatusOK && readErr == nil && decodeErr == nil && identity.Kind == "machine"
 		result := gin.H{"success": success, "status_code": resp.StatusCode, "kind": identity.Kind, "name": identity.Name}
 		if !success {
+			result["kind"] = action.RedactXDropError(identity.Kind, conn.APIKey)
+			result["name"] = action.RedactXDropError(identity.Name, conn.APIKey)
 			result["error"] = "invalid xdrop machine auth response"
-			if resp.StatusCode != http.StatusOK {
-				result["error"] = action.XDropHTTPError(resp.StatusCode, body)
+			if readErr != nil {
+				result["error"] = "health check failed: " + action.XDropGetError(readErr, conn.APIKey)
+			} else if resp.StatusCode != http.StatusOK {
+				result["error"] = action.XDropHTTPError(resp.StatusCode, body, conn.APIKey)
 			}
 		}
 		ok(c, result)

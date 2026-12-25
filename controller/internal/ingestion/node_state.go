@@ -2,6 +2,7 @@
 package ingestion
 
 import (
+	"log"
 	"sync"
 	"time"
 
@@ -18,10 +19,13 @@ type FlowMetrics struct {
 
 // SourceStatus represents the last-known status of a flow exporter device.
 type SourceStatus struct {
+	ListenAddr      string `json:"listen_addr"`
 	DeviceIP        string `json:"device_ip"`
 	Active          bool   `json:"active"`
 	LastSeenAt      int64  `json:"last_seen_at"` // unix timestamp
 	RecordsReceived int64  `json:"records_received"`
+	SenderMismatch  uint64 `json:"sender_mismatch"`
+	LastMismatchIP  string `json:"last_mismatch_ip"`
 }
 
 // ListenerStatus represents per-listener runtime metrics.
@@ -41,6 +45,7 @@ type NodeState struct {
 	mu               sync.RWMutex
 	interfaces       map[string][]string
 	capture          map[string]map[string]uint32
+	captureWarned    map[string]bool
 	lastStatsAt      map[string]time.Time                            // nodeID → last StatsReport time
 	connectedAt      map[string]time.Time                            // nodeID → handshake time (for uptime)
 	controlStream    map[string]pb.XSightService_ControlStreamServer // nodeID → bidi stream
@@ -53,6 +58,7 @@ func NewNodeState() *NodeState {
 	return &NodeState{
 		interfaces:       make(map[string][]string),
 		capture:          make(map[string]map[string]uint32),
+		captureWarned:    make(map[string]bool),
 		lastStatsAt:      make(map[string]time.Time),
 		connectedAt:      make(map[string]time.Time),
 		controlStream:    make(map[string]pb.XSightService_ControlStreamServer),
@@ -60,6 +66,20 @@ func NewNodeState() *NodeState {
 		sourceStatuses:   make(map[string][]SourceStatus),
 		listenerStatuses: make(map[string][]ListenerStatus),
 	}
+}
+
+func (ns *NodeState) ClearNode(nodeID string) {
+	ns.mu.Lock()
+	defer ns.mu.Unlock()
+	delete(ns.interfaces, nodeID)
+	delete(ns.capture, nodeID)
+	delete(ns.captureWarned, nodeID)
+	delete(ns.lastStatsAt, nodeID)
+	delete(ns.connectedAt, nodeID)
+	delete(ns.controlStream, nodeID)
+	delete(ns.flowMetrics, nodeID)
+	delete(ns.sourceStatuses, nodeID)
+	delete(ns.listenerStatuses, nodeID)
 }
 
 // NoteHandshake replaces collection state after a handshake has been accepted.
@@ -83,11 +103,23 @@ func (ns *NodeState) NoteCapture(nodeID, name string, rate uint32) {
 		return
 	}
 	ns.mu.Lock()
-	defer ns.mu.Unlock()
-	if ns.capture[nodeID] == nil {
-		ns.capture[nodeID] = make(map[string]uint32)
+	names := ns.capture[nodeID]
+	_, known := names[name]
+	if len(name) > 64 || (!known && len(names) >= 256) {
+		warn := !ns.captureWarned[nodeID]
+		ns.captureWarned[nodeID] = true
+		ns.mu.Unlock()
+		if warn {
+			log.Printf("WARN ingestion: node=%s capture interface name or count exceeds limit", nodeID)
+		}
+		return
 	}
-	ns.capture[nodeID][name] = rate
+	if names == nil {
+		names = make(map[string]uint32)
+		ns.capture[nodeID] = names
+	}
+	names[name] = rate
+	ns.mu.Unlock()
 }
 
 // GetCapture copies the nested map while holding the lock: writers update it in place.

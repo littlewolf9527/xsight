@@ -5,7 +5,7 @@
 
   <p>基于 XDP/eBPF 的分布式 DDoS 检测与响应平台 — 线速流量分析，自动化缓解。</p>
 
-  [![Go](https://img.shields.io/badge/Go-1.25%2B-00ADD8?logo=go)](https://go.dev)
+  [![Go](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go)](https://go.dev)
   [![Vue](https://img.shields.io/badge/Vue-3-4FC08D?logo=vuedotjs)](https://vuejs.org)
   [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
   [![Built with Claude Code](https://img.shields.io/badge/Built%20with-Claude%20Code-orange?logo=anthropic)](https://claude.com/product/claude-code)
@@ -134,9 +134,9 @@ xsight/
 
 | 组件 | 要求 |
 |------|------|
-| Controller | Go 1.25+、Node.js 22.12+（构建；跑控制台测试需 22.22.2+ 或 24.15+）、PostgreSQL 15+，必须安装 TimescaleDB 2.x |
-| Node（XDP 模式） | Linux 5.18+（XDP 程序使用 `bpf_xdp_load_bytes`；在 Debian 13 / kernel 6.12 上验证）、仅 x86_64、Go 1.24+、clang/llvm 11+、bpftool（生成 `vmlinux.h`）与 libbpf 头文件、root / CAP_NET_ADMIN + CAP_BPF |
-| Node（Flow 模式） | Linux x86_64、Go 1.24+；运行时不挂 XDP，但编译需要与 XDP 模式相同的 BPF 工具链 |
+| Controller | Go 1.26+、Node.js 22.12+（构建；跑控制台测试需 22.22.2+ 或 24.15+）、PostgreSQL 15+，必须安装 TimescaleDB 2.x |
+| Node（XDP 模式） | Linux 5.18+（XDP 程序使用 `bpf_xdp_load_bytes`；在 Debian 13 / kernel 6.12 上验证）、仅 x86_64、Go 1.26+、clang/llvm 11+、bpftool（生成 `vmlinux.h`）与 libbpf 头文件、root / CAP_NET_ADMIN + CAP_BPF |
+| Node（Flow 模式） | Linux x86_64、Go 1.26+；运行时不挂 XDP，但编译需要与 XDP 模式相同的 BPF 工具链 |
 
 **硬件配置（Controller — 包含 PostgreSQL + TimescaleDB）：**
 
@@ -217,7 +217,7 @@ sudo ./scripts/node.sh start
 
 ### Controller 与 Node 之间的链路不加密
 
-Node 与 Controller 之间的 gRPC 是明文；某节点首次握手成功后，Controller 按每条消息里自报的 `node_id` 接收统计。Controller 与 Node 只应部署在可信网络内，或放进 VPN / 加密隧道，并用防火墙限制 gRPC 端口（缺省 50051）。详见 [Node gRPC 接口 — 安全说明](node/API.zh.md#安全说明)。
+Node 与 Controller 之间的 gRPC 是明文，节点的 API 密钥也以明文传输。Controller 与 Node 只应部署在可信网络内，或放进 VPN / 加密隧道，并用防火墙限制 gRPC 端口（缺省 50051）。详见 [Node gRPC 接口 — 安全说明](node/API.zh.md#安全说明)。
 
 ### xDrop 端口字段依赖 Flow 采样
 

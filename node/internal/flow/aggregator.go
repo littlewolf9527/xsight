@@ -466,10 +466,13 @@ func parseCIDR(cidr string) (net.IP, uint32) {
 
 // sourceStatusJSON is the per-source status included in NodeHealth.Message.
 type sourceStatusJSON struct {
+	ListenAddr      string `json:"listen_addr"`
 	DeviceIP        string `json:"device_ip"`
 	Active          bool   `json:"active"`
 	LastSeenAt      int64  `json:"last_seen_at"`
 	RecordsReceived int64  `json:"records_received"`
+	SenderMismatch  int64  `json:"sender_mismatch,omitempty"`
+	LastMismatchIP  string `json:"last_mismatch_ip,omitempty"`
 }
 
 // listenerStatusJSON is per-listener metrics included in NodeHealth.Message.
@@ -492,11 +495,21 @@ func (a *FlowAggregator) collectHealth() *pb.NodeHealth {
 		l.mu.RLock()
 		for _, s := range l.sources {
 			lastSeen := s.LastSeenAt.Load()
+			s.mismatchMu.Lock()
+			mismatches, lastIP := s.SenderMismatch, s.LastMismatchIP
+			s.mismatchMu.Unlock()
+			var lastMismatchIP string
+			if lastIP.IsValid() {
+				lastMismatchIP = lastIP.String()
+			}
 			sources = append(sources, sourceStatusJSON{
+				ListenAddr:      l.ListenAddr,
 				DeviceIP:        s.DeviceIP.String(),
 				Active:          lastSeen > 0 && (now-lastSeen) < sourceOfflineTimeout,
 				LastSeenAt:      lastSeen,
 				RecordsReceived: s.RecordsReceived.Load(),
+				SenderMismatch:  mismatches,
+				LastMismatchIP:  lastMismatchIP,
 			})
 		}
 		srcCount := len(l.sources)
